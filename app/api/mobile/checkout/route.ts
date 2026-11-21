@@ -3,8 +3,10 @@ import { clerkClient } from "@clerk/nextjs/server";
 import { NextRequest, NextResponse } from "next/server";
 
 import { createCheckoutForCustomer } from "@/app/checkout/checkoutService";
-import { authenticateMobileRequest } from "@/lib/mobileAuth";
 import { getCorsHeaders } from "@/lib/cors";
+import { authenticateMobileRequest } from "@/lib/mobileAuth";
+
+type CheckoutPlatform = "web" | "ios" | "android";
 
 interface MobileCheckoutBody {
     items?: {
@@ -12,6 +14,7 @@ interface MobileCheckoutBody {
         quantity?: unknown;
     }[];
     addressId?: unknown;
+    platform?: unknown;
 }
 
 export async function OPTIONS(request: NextRequest) {
@@ -63,6 +66,19 @@ export async function POST(request: NextRequest) {
             );
         }
 
+        if (
+            body.platform !== "web" &&
+            body.platform !== "ios" &&
+            body.platform !== "android"
+        ) {
+            return NextResponse.json(
+                { error: "A valid checkout platform is required." },
+                { status: 400, headers },
+            );
+        }
+
+        const platform = body.platform as CheckoutPlatform;
+
         const items: {
             productId: string;
             quantity: number;
@@ -87,7 +103,78 @@ export async function POST(request: NextRequest) {
             });
         }
 
+        /*
+         * Determine whether checkout originated from an approved browser.
+         *
+         * This is important because Expo Web runs in a browser, while
+         * native iOS and Android requests use the app's deep-link flow.
+         */
+        const requestOrigin = request.headers.get("origin");
+
+        const approvedWebOrigin = headers.get(
+            "Access-Control-Allow-Origin",
+        );
+
+        const isApprovedBrowserRequest =
+            Boolean(requestOrigin) &&
+            approvedWebOrigin === requestOrigin;
+
+        const isWebCheckout =
+            platform === "web" || isApprovedBrowserRequest;
+
+        let successUrl: string;
+        let cancelUrl: string;
+
+        if (isWebCheckout) {
+            if (!isApprovedBrowserRequest || !approvedWebOrigin) {
+                return NextResponse.json(
+                    {
+                        error:
+                            "This browser origin is not approved for checkout.",
+                    },
+                    { status: 403, headers },
+                );
+            }
+
+            successUrl =
+                `${approvedWebOrigin}/checkout` +
+                "?payment_return=success" +
+                "&session_id={CHECKOUT_SESSION_ID}";
+
+            cancelUrl =
+                `${approvedWebOrigin}/checkout` +
+                "?payment_return=cancelled";
+        } else {
+            // Preserve the existing native iOS / Android return flow.
+            const baseUrl = process.env.NEXT_PUBLIC_BASE_URL;
+
+            if (!baseUrl) {
+                throw new Error(
+                    "The checkout base URL is not configured.",
+                );
+            }
+
+            const normalizedBaseUrl = baseUrl.replace(/\/+$/, "");
+
+            successUrl =
+                `${normalizedBaseUrl}/api/mobile/checkout/return` +
+                "?session_id={CHECKOUT_SESSION_ID}";
+
+            cancelUrl =
+                `${normalizedBaseUrl}/api/mobile/checkout/cancel`;
+        }
+
+        console.info("[Spaazr Mobile Checkout]", {
+            requestedPlatform: platform,
+            requestOrigin,
+            approvedWebOrigin,
+            checkoutType: isWebCheckout ? "web" : "native",
+            successUrl,
+            cancelUrl,
+        });
+
         const clerk = await clerkClient();
+
         const user = await clerk.users.getUser(
             authenticatedUser.userId,
         );
@@ -110,14 +197,6 @@ export async function POST(request: NextRequest) {
             );
         }
 
-        const baseUrl = process.env.NEXT_PUBLIC_BASE_URL;
-
-        if (!baseUrl) {
-            throw new Error(
-                "The checkout base URL is not configured.",
-            );
-        }
-
         const customerName =
             [user.firstName, user.lastName]
                 .filter(Boolean)
@@ -129,11 +208,8 @@ export async function POST(request: NextRequest) {
             customerEmail,
             addressId: body.addressId,
             items,
-            successUrl:
-                `${baseUrl}/api/mobile/checkout/return` +
-                "?session_id={CHECKOUT_SESSION_ID}",
-            cancelUrl:
-                `${baseUrl}/api/mobile/checkout/cancel`,
+            successUrl,
+            cancelUrl,
         });
 
         return NextResponse.json(

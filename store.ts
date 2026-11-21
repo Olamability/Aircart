@@ -15,6 +15,10 @@ interface StoreState {
   removeItem: (productId: string) => void;
   deleteCartProduct: (productId: string) => void;
   resetCart: () => void;
+  refreshCartAvailability: (
+    productIds: string[],
+    stockByProductId: Record<string, number>,
+  ) => void;
 
   // Cart calculations
   getTotalPrice: () => number;
@@ -37,7 +41,9 @@ interface StoreState {
 const getValidStock = (product: Product): number => {
   const stock = product.stock;
 
-  return typeof stock === "number" && Number.isFinite(stock) && stock >= 0
+  return typeof stock === "number" &&
+    Number.isFinite(stock) &&
+    stock >= 0
     ? stock
     : 0;
 };
@@ -45,7 +51,9 @@ const getValidStock = (product: Product): number => {
 const getValidPrice = (product: Product): number => {
   const price = product.price;
 
-  return typeof price === "number" && Number.isFinite(price) && price >= 0
+  return typeof price === "number" &&
+    Number.isFinite(price) &&
+    price >= 0
     ? price
     : 0;
 };
@@ -67,6 +75,17 @@ const getDiscountedPrice = (product: Product): number => {
   return price * (1 - discount / 100);
 };
 
+const isPurchasable = (item: CartItem): boolean => {
+  const stock = getValidStock(item.product);
+
+  return (
+    stock > 0 &&
+    Number.isInteger(item.quantity) &&
+    item.quantity > 0 &&
+    item.quantity <= stock
+  );
+};
+
 const useStore = create<StoreState>()(
   persist(
     (set, get) => ({
@@ -76,7 +95,6 @@ const useStore = create<StoreState>()(
 
       setHasHydrated: (state) => set({ hasHydrated: state }),
 
-      // Add one item, respecting available stock
       addItem: (product) =>
         set((state) => {
           if (!product?._id || getValidStock(product) <= 0) {
@@ -113,7 +131,7 @@ const useStore = create<StoreState>()(
           };
         }),
 
-      // Decrease quantity by one; remove item when quantity reaches zero
+      // Decrease quantity by one; explicitly remove when it reaches zero.
       removeItem: (productId) =>
         set((state) => ({
           items: state.items.reduce((acc, item) => {
@@ -132,7 +150,7 @@ const useStore = create<StoreState>()(
           }, [] as CartItem[]),
         })),
 
-      // Remove a product completely
+      // Remove a product completely.
       deleteCartProduct: (productId) =>
         set((state) => ({
           items: state.items.filter(
@@ -142,25 +160,78 @@ const useStore = create<StoreState>()(
 
       resetCart: () => set({ items: [] }),
 
-      // Original total before product discounts
+      // Update only products included in this availability request.
+      // Products missing from the Sanity response are treated as unavailable.
+      // No cart items are silently deleted.
+      refreshCartAvailability: (productIds, stockByProductId) => {
+        const requestedIds = new Set(productIds);
+
+        set((state) => {
+          let hasChanges = false;
+
+          const updatedItems = state.items.map((item) => {
+            const productId = item.product?._id;
+
+            if (!productId || !requestedIds.has(productId)) {
+              return item;
+            }
+
+            const refreshedStock = stockByProductId[productId];
+            const safeStock =
+              typeof refreshedStock === "number" &&
+                Number.isFinite(refreshedStock) &&
+                refreshedStock >= 0
+                ? refreshedStock
+                : 0;
+
+            if (item.product.stock === safeStock) {
+              return item;
+            }
+
+            hasChanges = true;
+
+            return {
+              ...item,
+              product: {
+                ...item.product,
+                stock: safeStock,
+              },
+            };
+          });
+
+          return hasChanges ? { items: updatedItems } : state;
+        });
+      },
+
+      // Original subtotal before discounts.
+      // Invalid cart items are excluded.
       getTotalPrice: () =>
         get().items.reduce(
           (total, item) =>
-            total + getValidPrice(item.product) * item.quantity,
+            isPurchasable(item)
+              ? total + getValidPrice(item.product) * item.quantity
+              : total,
           0,
         ),
 
-      // Actual product subtotal after product discounts
+      // Actual subtotal after product discounts.
       getSubTotalPrice: () =>
         get().items.reduce(
           (total, item) =>
-            total + getDiscountedPrice(item.product) * item.quantity,
+            isPurchasable(item)
+              ? total +
+              getDiscountedPrice(item.product) * item.quantity
+              : total,
           0,
         ),
 
-      // Total savings from product discounts
+      // Total savings from eligible products only.
       getDiscountAmount: () =>
         get().items.reduce((total, item) => {
+          if (!isPurchasable(item)) {
+            return total;
+          }
+
           const originalPrice = getValidPrice(item.product);
           const discountedPrice = getDiscountedPrice(item.product);
 
@@ -180,7 +251,7 @@ const useStore = create<StoreState>()(
 
       getGroupedItems: () => get().items,
 
-      // Toggle favourite status
+      // Toggle favourite status.
       addToFavorite: (product) =>
         new Promise<void>((resolve) => {
           set((state) => {
@@ -212,7 +283,6 @@ const useStore = create<StoreState>()(
           favoriteProduct: [],
         }),
     }),
-
     {
       name: "spaazr-store",
 

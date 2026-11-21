@@ -1,7 +1,12 @@
 
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import Link from "next/link";
 import Image from "next/image";
 import { urlFor } from "@/sanity/lib/image";
@@ -18,6 +23,8 @@ import {
   Plus,
   ChevronDown,
   ChevronUp,
+  RefreshCw,
+  AlertTriangle,
 } from "lucide-react";
 import { useAuth, useUser } from "@clerk/nextjs";
 import { useRouter } from "next/navigation";
@@ -34,6 +41,24 @@ import QuantityButtons from "@/components/QuantityButtons";
 import { Separator } from "@/components/ui/separator";
 import type { ADDRESS_QUERY_RESULT, Product } from "@/sanity.types";
 import AddressDialog from "@/components/AddressDialog";
+
+interface CartAvailabilityRecord {
+  _id: string;
+  stock?: number | null;
+  status?: string | null;
+  hasVendor: boolean;
+  vendorStatus?: string | null;
+}
+
+const CART_AVAILABILITY_QUERY = `
+  *[_type == "product" && _id in $productIds] {
+    _id,
+    stock,
+    status,
+    "hasVendor": defined(vendor),
+    "vendorStatus": vendor->status
+  }
+`;
 
 const getValidPrice = (price: Product["price"]): number => {
   return typeof price === "number" &&
@@ -74,6 +99,14 @@ const CartPage = () => {
   const [loading, setLoading] = useState(false);
   const [mobileSummaryOpen, setMobileSummaryOpen] = useState(true);
 
+  const [availabilityRefreshing, setAvailabilityRefreshing] =
+    useState(false);
+  const [availabilityVerified, setAvailabilityVerified] =
+    useState(false);
+  const [availabilityError, setAvailabilityError] = useState(false);
+
+  const availabilityRequestRef = useRef(false);
+
   const groupedItems = useStore((state) => state.getGroupedItems());
 
   const { isLoaded, isSignedIn } = useAuth();
@@ -93,7 +126,10 @@ const CartPage = () => {
     setLoading(true);
 
     try {
-      const query = `*[_type == "address" && clerkUserId == $userId] | order(CreatedAT desc)`;
+      const query = `
+        *[_type == "address" && clerkUserId == $userId]
+        | order(CreatedAT desc)
+      `;
 
       const data = await client.fetch(query, {
         userId: user.id,
@@ -130,6 +166,135 @@ const CartPage = () => {
     }
   }, [isLoaded, isSignedIn, user?.id]);
 
+  /**
+   * Fetch the latest stock and product/vendor availability from Sanity.
+   *
+   * Missing products, invalid stock values, draft/archived products,
+   * and products belonging to unapproved vendors are marked unavailable.
+   */
+  const refreshAvailability = useCallback(async () => {
+    if (availabilityRequestRef.current) {
+      return;
+    }
+
+    const currentItems = useStore.getState().items;
+
+    const productIds = [
+      ...new Set(
+        currentItems
+          .map((item) => item.product?._id)
+          .filter((id): id is string => Boolean(id)),
+      ),
+    ];
+
+    if (productIds.length === 0) {
+      setAvailabilityVerified(true);
+      setAvailabilityError(false);
+      return;
+    }
+
+    availabilityRequestRef.current = true;
+    setAvailabilityRefreshing(true);
+    setAvailabilityVerified(false);
+    setAvailabilityError(false);
+
+    try {
+      const records = await client.fetch<CartAvailabilityRecord[]>(
+        CART_AVAILABILITY_QUERY,
+        { productIds },
+      );
+
+      const stockByProductId: Record<string, number> = {};
+
+      for (const record of records ?? []) {
+        // Normalize optional Sanity stock to a guaranteed number.
+        const stock: number =
+          typeof record.stock === "number" &&
+            Number.isFinite(record.stock) &&
+            record.stock >= 0
+            ? record.stock
+            : 0;
+
+        const productCanBePurchased =
+          record.status !== "draft" &&
+          record.status !== "archived";
+
+        const vendorCanBePurchased =
+          !record.hasVendor ||
+          record.vendorStatus === "approved";
+
+        stockByProductId[record._id] =
+          productCanBePurchased && vendorCanBePurchased
+            ? stock
+            : 0;
+      }
+
+      // Missing products are marked unavailable by the store.
+      // Cart items are never removed automatically.
+      useStore
+        .getState()
+        .refreshCartAvailability(productIds, stockByProductId);
+
+      setAvailabilityVerified(true);
+    } catch (error) {
+      console.error("Cart availability refresh error:", error);
+
+      setAvailabilityError(true);
+      setAvailabilityVerified(false);
+
+      toast.error(
+        "Unable to verify product availability. Please try again.",
+      );
+    } finally {
+      availabilityRequestRef.current = false;
+      setAvailabilityRefreshing(false);
+    }
+  }, []);
+
+  // Refresh on cart entry and when the set of cart products changes.
+  const cartProductIds = groupedItems
+    .map(({ product }) => product?._id)
+    .filter(Boolean)
+    .sort()
+    .join("|");
+
+  useEffect(() => {
+    if (!cartProductIds) {
+      setAvailabilityVerified(true);
+      setAvailabilityError(false);
+      return;
+    }
+
+    void refreshAvailability();
+  }, [cartProductIds, refreshAvailability]);
+
+  // Refresh when the browser tab/window becomes active again.
+  useEffect(() => {
+    const handleWindowFocus = () => {
+      void refreshAvailability();
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === "visible") {
+        void refreshAvailability();
+      }
+    };
+
+    window.addEventListener("focus", handleWindowFocus);
+    document.addEventListener(
+      "visibilitychange",
+      handleVisibilityChange,
+    );
+
+    return () => {
+      window.removeEventListener("focus", handleWindowFocus);
+      document.removeEventListener(
+        "visibilitychange",
+        handleVisibilityChange,
+      );
+    };
+  }, [refreshAvailability]);
+
   const handleResetCart = () => {
     const confirmed = window.confirm(
       "Are you sure you want to remove all items from your cart?",
@@ -141,9 +306,50 @@ const CartPage = () => {
     toast.success("Cart cleared successfully");
   };
 
+  const hasUnavailableItems = groupedItems.some(({ product, quantity }) => {
+    const stock: number = hasValidStock(product.stock)
+      ? product.stock!
+      : 0;
+
+    const validStock = stock > 0;
+
+    const validQuantity =
+      Number.isInteger(quantity) &&
+      quantity > 0 &&
+      validStock &&
+      quantity <= stock;
+
+    return !validQuantity;
+  });
+
+  const checkoutBlocked =
+    availabilityRefreshing ||
+    !availabilityVerified ||
+    availabilityError ||
+    hasUnavailableItems;
+
   const handleCheckout = () => {
     if (!isSignedIn) {
       toast.error("Please sign in before proceeding to checkout.");
+      return;
+    }
+
+    if (availabilityRefreshing || !availabilityVerified) {
+      toast.error("Please wait while we verify product availability.");
+      return;
+    }
+
+    if (availabilityError) {
+      toast.error(
+        "Product availability could not be verified. Please retry.",
+      );
+      return;
+    }
+
+    if (hasUnavailableItems) {
+      toast.error(
+        "Please remove unavailable products or adjust their quantities before checkout.",
+      );
       return;
     }
 
@@ -171,13 +377,9 @@ const CartPage = () => {
     0,
   );
 
-  // Original product total before discounts
+  // These store calculations exclude unavailable and over-quantity items.
   const originalSubtotal = getTotalPrice();
-
-  // Product total after discounts
   const discountedSubtotal = getSubTotalPrice();
-
-  // Total savings from product discounts
   const discountAmount = getDiscountAmount();
 
   return (
@@ -222,6 +424,51 @@ const CartPage = () => {
                 </div>
               </div>
 
+              {/* Availability status */}
+              <div className="mb-5 space-y-3">
+                {availabilityRefreshing && (
+                  <div className="flex items-center gap-2 rounded-xl border border-blue-100 bg-blue-50 px-4 py-3 text-sm text-blue-800">
+                    <RefreshCw className="h-4 w-4 shrink-0 animate-spin" />
+                    Checking the latest product availability...
+                  </div>
+                )}
+
+                {availabilityError && (
+                  <div className="flex flex-col gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+                    <div className="flex items-start gap-2 text-sm text-amber-900">
+                      <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+                      <span>
+                        We couldn't verify the latest stock. Checkout is
+                        temporarily disabled until availability is checked.
+                      </span>
+                    </div>
+
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={availabilityRefreshing}
+                      onClick={() => void refreshAvailability()}
+                      className="shrink-0 border-amber-300 bg-white text-amber-900 hover:bg-amber-100"
+                    >
+                      <RefreshCw className="mr-2 h-3.5 w-3.5" />
+                      Retry
+                    </Button>
+                  </div>
+                )}
+
+                {hasUnavailableItems && (
+                  <div className="flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800">
+                    <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+                    <span>
+                      Some items are unavailable or exceed current stock.
+                      They have been excluded from your total. Remove them
+                      or adjust their quantities before checkout.
+                    </span>
+                  </div>
+                )}
+              </div>
+
               {/* Responsive 2-Column Grid */}
               <div className="grid grid-cols-1 items-start gap-8 lg:grid-cols-12 lg:gap-10">
                 {/* Left Column: Cart Items */}
@@ -230,9 +477,23 @@ const CartPage = () => {
                     {groupedItems.map(({ product }) => {
                       const itemCount = getItemCount(product._id);
 
-                      const validStock = hasValidStock(product.stock);
-                      const isOutOfStock =
-                        !validStock || product.stock === 0;
+                      const stock: number = hasValidStock(product.stock)
+                        ? product.stock!
+                        : 0;
+
+                      const isOutOfStock = stock <= 0;
+
+                      const isValidQuantity =
+                        Number.isInteger(itemCount) && itemCount > 0;
+
+                      const exceedsStock =
+                        !isOutOfStock &&
+                        (!isValidQuantity || itemCount > stock);
+
+                      const isPurchasable =
+                        !isOutOfStock &&
+                        !exceedsStock &&
+                        isValidQuantity;
 
                       const originalUnitPrice = getValidPrice(
                         product.price,
@@ -243,8 +504,7 @@ const CartPage = () => {
                       );
 
                       const discountedUnitPrice =
-                        originalUnitPrice *
-                        (1 - discount / 100);
+                        originalUnitPrice * (1 - discount / 100);
 
                       return (
                         <div
@@ -267,7 +527,7 @@ const CartPage = () => {
                                     loading="lazy"
                                     className={cn(
                                       "h-full w-full object-contain transition-transform duration-300 hover:scale-105",
-                                      isOutOfStock &&
+                                      !isPurchasable &&
                                       "opacity-40 grayscale-[20%]",
                                     )}
                                   />
@@ -300,18 +560,37 @@ const CartPage = () => {
                                     </span>
                                   )}
 
-                                  {!isOutOfStock ? (
+                                  {!isOutOfStock && !exceedsStock ? (
                                     <span className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-700">
                                       <span className="h-2 w-2 rounded-full bg-emerald-500" />
-                                      In Stock
+                                      {stock <= 5
+                                        ? `Only ${stock} left`
+                                        : "In Stock"}
                                     </span>
                                   ) : (
                                     <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-rose-600">
                                       <span className="h-2 w-2 rounded-full bg-rose-500" />
-                                      Out of Stock
+                                      {isOutOfStock
+                                        ? "Unavailable / Out of Stock"
+                                        : "Quantity exceeds stock"}
                                     </span>
                                   )}
                                 </div>
+
+                                {isOutOfStock && (
+                                  <p className="text-xs font-medium text-rose-600">
+                                    This product is currently unavailable.
+                                    Remove it from your cart to continue.
+                                  </p>
+                                )}
+
+                                {exceedsStock && (
+                                  <p className="text-xs font-medium text-amber-700">
+                                    {isValidQuantity
+                                      ? `Only ${stock} available. Reduce your quantity to continue.`
+                                      : "The saved quantity is invalid. Please adjust it before checkout."}
+                                  </p>
+                                )}
                               </div>
 
                               {/* Wishlist & Delete */}
@@ -344,32 +623,50 @@ const CartPage = () => {
                           {/* Price & Quantity Controls */}
                           <div className="flex w-full items-center justify-between gap-4 border-t border-slate-100 pt-3 sm:w-auto sm:flex-col sm:items-end sm:self-stretch sm:border-t-0 sm:pt-0">
                             <div className="text-left sm:text-right">
-                              <PriceFormat
-                                amount={discountedUnitPrice * itemCount}
-                                className="text-base font-extrabold tracking-tight text-shop-dark-green sm:text-lg lg:text-xl"
-                              />
-
-                              {discount > 0 && (
-                                <p className="mt-0.5 text-xs text-slate-400 line-through">
+                              {isPurchasable ? (
+                                <>
                                   <PriceFormat
-                                    amount={originalUnitPrice * itemCount}
-                                    className="text-xs text-slate-400"
+                                    amount={
+                                      discountedUnitPrice * itemCount
+                                    }
+                                    className="text-base font-extrabold tracking-tight text-shop-dark-green sm:text-lg lg:text-xl"
                                   />
-                                </p>
-                              )}
 
-                              {itemCount > 1 && (
-                                <p className="mt-0.5 text-xs text-slate-400">
-                                  <PriceFormat
-                                    amount={discountedUnitPrice}
-                                    className="text-xs text-slate-400"
-                                  />{" "}
-                                  each
+                                  {discount > 0 && (
+                                    <p className="mt-0.5 text-xs text-slate-400 line-through">
+                                      <PriceFormat
+                                        amount={
+                                          originalUnitPrice * itemCount
+                                        }
+                                        className="text-xs text-slate-400"
+                                      />
+                                    </p>
+                                  )}
+
+                                  {itemCount > 1 && (
+                                    <p className="mt-0.5 text-xs text-slate-400">
+                                      <PriceFormat
+                                        amount={discountedUnitPrice}
+                                        className="text-xs text-slate-400"
+                                      />{" "}
+                                      each
+                                    </p>
+                                  )}
+                                </>
+                              ) : (
+                                <p className="text-xs font-semibold text-slate-400">
+                                  Not included in total
                                 </p>
                               )}
                             </div>
 
-                            <QuantityButtons product={product} />
+                            {stock > 0 ? (
+                              <QuantityButtons product={product} />
+                            ) : (
+                              <span className="rounded-lg bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700">
+                                Unavailable
+                              </span>
+                            )}
                           </div>
                         </div>
                       );
@@ -431,12 +728,22 @@ const CartPage = () => {
                     <Button
                       className="h-12 w-full cursor-pointer rounded-xl bg-shop-dark-green text-sm font-semibold text-white shadow-xs transition-all duration-200 hover:bg-shop-dark-green/90 active:scale-[0.99]"
                       size="lg"
-                      disabled={loading || groupedItems.length === 0}
+                      disabled={
+                        loading ||
+                        groupedItems.length === 0 ||
+                        checkoutBlocked
+                      }
                       onClick={handleCheckout}
                     >
-                      {loading
-                        ? "Loading delivery details..."
-                        : "Proceed to Checkout"}
+                      {availabilityRefreshing
+                        ? "Checking availability..."
+                        : availabilityError
+                          ? "Verify Availability"
+                          : hasUnavailableItems
+                            ? "Resolve Cart Items"
+                            : loading
+                              ? "Loading delivery details..."
+                              : "Proceed to Checkout"}
                       <ArrowRight className="ml-2 h-4 w-4" />
                     </Button>
 
@@ -624,10 +931,22 @@ const CartPage = () => {
 
                     <Button
                       className="h-11 max-w-[200px] flex-1 cursor-pointer rounded-xl bg-shop-dark-green px-5 text-sm font-semibold text-white shadow-xs hover:bg-shop-dark-green/90"
-                      disabled={loading || groupedItems.length === 0}
+                      disabled={
+                        loading ||
+                        groupedItems.length === 0 ||
+                        checkoutBlocked
+                      }
                       onClick={handleCheckout}
                     >
-                      {loading ? "Loading..." : "Proceed to Checkout"}
+                      {availabilityRefreshing
+                        ? "Checking..."
+                        : availabilityError
+                          ? "Retry Check"
+                          : hasUnavailableItems
+                            ? "Resolve Items"
+                            : loading
+                              ? "Loading..."
+                              : "Proceed to Checkout"}
                       <ArrowRight className="ml-1.5 h-4 w-4" />
                     </Button>
                   </div>

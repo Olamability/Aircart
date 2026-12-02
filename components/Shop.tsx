@@ -1,7 +1,6 @@
-
 "use client";
 
-import { useState, useEffect } from "react";
+import { useEffect, useState } from "react";
 import { Category, BRAND_QUERY_RESULT, Product } from "@/sanity.types";
 import Container from "@/components/Container";
 import CategoryList from "./shop/CategoryList";
@@ -23,24 +22,48 @@ type ProductWithReviewSummary = Product & {
   reviewCount: number;
 };
 
+interface ProductFetchResult {
+  requestKey: string;
+  products: ProductWithReviewSummary[];
+}
+
 const Shop = ({ categories, brands }: Props) => {
   const searchParams = useSearchParams();
   const brandParams = searchParams.get("brand");
   const categoryParams = searchParams.get("category");
 
-  const [products, setProducts] = useState<ProductWithReviewSummary[]>([]);
-  const [loading, setLoading] = useState(false);
   const [showMobileFilters, setShowMobileFilters] = useState(false);
 
   const [selectedCategory, setSelectedCategory] = useState<string | null>(
     categoryParams || null,
   );
+
   const categorySlug = selectedCategory?.toLowerCase() || null;
 
   const [selectedBrand, setSelectedBrand] = useState<string | null>(
     brandParams || null,
   );
+
   const [selectedPrice, setSelectedPrice] = useState<string | null>(null);
+
+  // Identify the current filter combination.
+  const requestKey = JSON.stringify([
+    categorySlug,
+    selectedBrand,
+    selectedPrice,
+  ]);
+
+  // Store the last completed request and its products together.
+  const [fetchResult, setFetchResult] = useState<ProductFetchResult | null>(
+    null,
+  );
+
+  // Loading is derived rather than synchronously updated inside an effect.
+  const loading = fetchResult?.requestKey !== requestKey;
+
+  // Only display results belonging to the currently selected filters.
+  const products =
+    fetchResult?.requestKey === requestKey ? fetchResult.products : [];
 
   const activeFilterCount = [
     selectedCategory,
@@ -48,102 +71,116 @@ const Shop = ({ categories, brands }: Props) => {
     selectedPrice,
   ].filter(Boolean).length;
 
-  const fetchProducts = async () => {
-    setLoading(true);
+  useEffect(() => {
+    let cancelled = false;
 
-    try {
-      let minPrice: number | null = null;
-      let maxPrice: number | null = null;
+    const fetchProducts = async () => {
+      try {
+        let minPrice: number | null = null;
+        let maxPrice: number | null = null;
 
-      if (selectedPrice) {
-        if (selectedPrice.endsWith("+")) {
-          minPrice = Number(selectedPrice.replace("+", ""));
-        } else {
-          const [min, max] = selectedPrice.split("-").map(Number);
-          minPrice = min;
-          maxPrice = max;
+        if (selectedPrice) {
+          if (selectedPrice.endsWith("+")) {
+            minPrice = Number(selectedPrice.replace("+", ""));
+          } else {
+            const [min, max] = selectedPrice.split("-").map(Number);
+            minPrice = min;
+            maxPrice = max;
+          }
+        }
+
+        const query = `*[
+          _type == "product"
+          && (!defined(vendor) || vendor->status == "approved")
+
+          && (
+            !defined($selectedCategory)
+            || references(
+              *[
+                _type == "category"
+                && slug.current == $selectedCategory
+              ]._id
+            )
+          )
+
+          && (
+            !defined($selectedBrand)
+            || references(
+              *[
+                _type == "brand"
+                && slug.current == $selectedBrand
+              ]._id
+            )
+          )
+
+          && (
+            !defined($minPrice)
+            || price >= $minPrice
+          )
+
+          && (
+            !defined($maxPrice)
+            || price <= $maxPrice
+          )
+        ]
+        | order(title asc) {
+          ...,
+          "categories": categories[]->title,
+
+          "reviewCount": count(*[
+            _type == "review"
+            && product._ref == ^._id
+            && status == "approved"
+          ]),
+
+          "averageRating": coalesce(
+            round(
+              math::avg(*[
+                _type == "review"
+                && product._ref == ^._id
+                && status == "approved"
+              ].rating),
+              1
+            ),
+            0
+          )
+        }`;
+
+        const data = await client.fetch<ProductWithReviewSummary[]>(
+          query,
+          {
+            selectedCategory: categorySlug,
+            selectedBrand,
+            minPrice,
+            maxPrice,
+          },
+          { next: { revalidate: 0 } },
+        );
+
+        if (!cancelled) {
+          setFetchResult({
+            requestKey,
+            products: data,
+          });
+        }
+      } catch (error) {
+        if (!cancelled) {
+          console.error("Shop product fetching error:", error);
+
+          setFetchResult({
+            requestKey,
+            products: [],
+          });
         }
       }
+    };
 
-      const query = `*[
-        _type == "product"
-        && (!defined(vendor) || vendor->status == "approved")
+    void fetchProducts();
 
-        && (
-          !defined($selectedCategory)
-          || references(
-            *[
-              _type == "category"
-              && slug.current == $selectedCategory
-            ]._id
-          )
-        )
-
-        && (
-          !defined($selectedBrand)
-          || references(
-            *[
-              _type == "brand"
-              && slug.current == $selectedBrand
-            ]._id
-          )
-        )
-
-        && (
-          !defined($minPrice)
-          || price >= $minPrice
-        )
-
-        && (
-          !defined($maxPrice)
-          || price <= $maxPrice
-        )
-      ]
-      | order(title asc) {
-        ...,
-        "categories": categories[]->title,
-
-        "reviewCount": count(*[
-          _type == "review"
-          && product._ref == ^._id
-          && status == "approved"
-        ]),
-
-        "averageRating": coalesce(
-          round(
-            math::avg(*[
-              _type == "review"
-              && product._ref == ^._id
-              && status == "approved"
-            ].rating),
-            1
-          ),
-          0
-        )
-      }`;
-
-      const data = await client.fetch(
-        query,
-        {
-          selectedCategory: categorySlug,
-          selectedBrand,
-          minPrice,
-          maxPrice,
-        },
-        { next: { revalidate: 0 } },
-      );
-
-      setProducts(data);
-    } catch (error) {
-      console.log("Shop product fetching Error", error);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    fetchProducts();
-  }, [selectedCategory, selectedBrand, selectedPrice]);
+    return () => {
+      cancelled = true;
+    };
+  }, [requestKey, categorySlug, selectedBrand, selectedPrice]);
 
   return (
     <div className="w-full bg-slate-50/40 min-h-screen pb-16">
@@ -253,8 +290,9 @@ const Shop = ({ categories, brands }: Props) => {
         <div className="flex flex-col lg:flex-row gap-6 lg:gap-8 items-start pt-6">
           {/* Filter Sidebar */}
           <aside
-            className={`w-full lg:w-64 shrink-0 bg-white rounded-2xl border border-slate-200/80 p-5 shadow-xs lg:sticky lg:top-24 space-y-6 ${showMobileFilters ? "block" : "hidden lg:block"
-              }`}
+            className={`w-full lg:w-64 shrink-0 bg-white rounded-2xl border border-slate-200/80 p-5 shadow-xs lg:sticky lg:top-24 space-y-6 ${
+              showMobileFilters ? "block" : "hidden lg:block"
+            }`}
           >
             <CategoryList
               categories={categories}

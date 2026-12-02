@@ -10,8 +10,6 @@ const ORDERS_QUERY = `*[
 ] | order(orderDate desc) {
   _id,
   orderNumber,
-  customerName,
-  customerEmail,
   paymentStatus,
   status,
   orderDate,
@@ -33,7 +31,6 @@ const ORDERS_QUERY = `*[
     "product": product-> {
       _id,
       title,
-      image,
       "imageUrl": coalesce(
         image[0].asset->url,
         images[0].asset->url

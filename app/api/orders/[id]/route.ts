@@ -44,7 +44,6 @@ const ORDER_QUERY = `*[
         "product": product-> {
             _id,
             title,
-            image,
             "imageUrl": coalesce(
                 image[0].asset->url,
                 images[0].asset->url

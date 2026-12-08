@@ -234,7 +234,7 @@ function rpcFailure(
   }
 
   if (
-    /only .*pricing rules? can be|only draft|only pending|must be approved|must be active|must exist and be active|cannot approve or reject/i.test(
+    /only .*pricing rules? can be|only draft|only pending|must be approved|must be active|must exist and be active|cannot approve or reject|cannot approve a pricing rule you created or submitted/i.test(
       message,
     )
   ) {

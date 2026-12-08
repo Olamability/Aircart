@@ -1,5 +1,24 @@
 
 BEGIN;
+ALTER TABLE public.logistics_quotes
+  ADD COLUMN payment_expires_at timestamptz;
+
+ALTER TABLE public.logistics_quotes
+  ADD CONSTRAINT logistics_quotes_payment_expiry_check
+  CHECK (
+    (
+      status = 'accepted'
+      AND payment_expires_at IS NOT NULL
+    )
+    OR (
+      status <> 'accepted'
+      AND payment_expires_at IS NULL
+    )
+  );
+
+CREATE INDEX logistics_quotes_payment_expiry_idx
+  ON public.logistics_quotes (payment_expires_at)
+  WHERE status = 'accepted';
 
 CREATE OR REPLACE FUNCTION public.create_logistics_payment_attempt(
   p_user_id text,
@@ -104,10 +123,11 @@ BEGIN
       USING ERRCODE = 'P0002';
   END IF;
 
-  IF v_quote.status <> 'accepted'
-     OR v_quote.valid_until <= now()
+  IF v_quote.status IS DISTINCT FROM 'accepted'
+     OR v_quote.payment_expires_at IS NULL
+     OR v_quote.payment_expires_at <= now()
   THEN
-    RAISE EXCEPTION 'The accepted quote has expired or is no longer valid.'
+    RAISE EXCEPTION 'The accepted quote payment window has expired or is no longer valid.'
       USING ERRCODE = '22023';
   END IF;
 
@@ -140,6 +160,14 @@ BEGIN
   WHERE idempotency_key = v_scoped_key;
 
   IF FOUND THEN
+    IF v_payment.shipment_id IS DISTINCT FROM v_shipment.id
+       OR v_payment.quote_id IS DISTINCT FROM v_quote.id
+       OR v_payment.amount IS DISTINCT FROM v_quote.total_amount
+       OR v_payment.currency IS DISTINCT FROM v_quote.currency
+    THEN
+      RAISE EXCEPTION 'Existing payment does not match the accepted quote.'
+        USING ERRCODE = '22023';
+    END IF;
     RETURN jsonb_build_object(
       'payment_id', v_payment.id,
       'payment_reference', v_payment.payment_reference,
@@ -162,6 +190,14 @@ BEGIN
   LIMIT 1;
 
   IF FOUND THEN
+    IF v_payment.shipment_id IS DISTINCT FROM v_shipment.id
+       OR v_payment.quote_id IS DISTINCT FROM v_quote.id
+       OR v_payment.amount IS DISTINCT FROM v_quote.total_amount
+       OR v_payment.currency IS DISTINCT FROM v_quote.currency
+    THEN
+      RAISE EXCEPTION 'Existing payment does not match the accepted quote.'
+        USING ERRCODE = '22023';
+    END IF;
     RETURN jsonb_build_object(
       'payment_id', v_payment.id,
       'payment_reference', v_payment.payment_reference,

@@ -2,6 +2,9 @@ import { NextRequest, NextResponse } from "next/server";
 
 export const runtime = "nodejs";
 
+const UUID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
 function getWebCancelledUrl(shipmentId: string | null) {
   const baseUrl = process.env.NEXT_PUBLIC_BASE_URL;
 
@@ -14,7 +17,7 @@ function getWebCancelledUrl(shipmentId: string | null) {
     baseUrl.replace(/\/+$/, "") + "/",
   );
 
-  if (shipmentId && /^[0-9a-f-]{36}$/i.test(shipmentId)) {
+  if (shipmentId && UUID_PATTERN.test(shipmentId)) {
     url.searchParams.set("shipment_id", shipmentId);
   }
 
@@ -23,14 +26,13 @@ function getWebCancelledUrl(shipmentId: string | null) {
 
 export async function GET(request: NextRequest) {
   const platform = request.nextUrl.searchParams.get("platform");
-
   const shipmentId = request.nextUrl.searchParams.get("shipment_id");
 
   try {
     if (platform === "ios" || platform === "android") {
       const deepLink = new URL("spaazr://logistics/payment/cancelled");
 
-      if (shipmentId && /^[0-9a-f-]{36}$/i.test(shipmentId)) {
+      if (shipmentId && UUID_PATTERN.test(shipmentId)) {
         deepLink.searchParams.set("shipment_id", shipmentId);
       }
 

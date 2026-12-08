@@ -110,6 +110,7 @@ export const permissions = {
 
   // Shipment operations
   logistics_shipments_view: "logistics.shipments.view",
+  logistics_dashboard_view: "logistics.dashboard.view",
   logistics_shipments_manage: "logistics.shipments.manage",
 
   // Dispatch and assignments
@@ -142,6 +143,7 @@ export const permissions = {
   // Pricing and delivery zones
   logistics_pricing_view: "logistics.pricing.view",
   logistics_pricing_manage: "logistics.pricing.manage",
+  logistics_pricing_approve: "logistics.pricing.approve",
   logistics_zones_manage: "logistics.zones.manage",
 
   // Reporting and configuration
@@ -275,6 +277,7 @@ export const logisticsRolePermissions = {
   // Support personnel can assist with customer delivery issues.
   // They cannot dispatch drivers or change pricing.
   logistics_support: [
+    permissions.logistics_dashboard_view,
     permissions.logistics_shipments_view,
     permissions.logistics_tracking_view,
     permissions.logistics_exceptions_view,
@@ -284,6 +287,7 @@ export const logisticsRolePermissions = {
 
   // Dispatchers coordinate operational execution.
   logistics_dispatcher: [
+    permissions.logistics_dashboard_view,
     permissions.logistics_shipments_view,
     permissions.logistics_dispatch_view,
     permissions.logistics_dispatch_manage,
@@ -300,6 +304,7 @@ export const logisticsRolePermissions = {
   // Logistics managers oversee the complete Logistics operation.
   // They do not automatically receive platform-wide authority.
   logistics_manager: [
+    permissions.logistics_dashboard_view,
     permissions.logistics_shipments_view,
     permissions.logistics_shipments_manage,
 
@@ -326,6 +331,7 @@ export const logisticsRolePermissions = {
 
     permissions.logistics_pricing_view,
     permissions.logistics_pricing_manage,
+    permissions.logistics_pricing_approve,
     permissions.logistics_zones_manage,
 
     permissions.logistics_reports_view,

@@ -56,8 +56,9 @@ async function processLogisticsPayment(
 
   switch (event.type) {
     case "checkout.session.expired":
-      // A paid session must never be downgraded by an expiry event.
-      outcome = session.payment_status === "paid" ? "paid" : "expired";
+      // Preserve the Stripe event's actual outcome.
+      // The database independently protects payments already marked paid.
+      outcome = "expired";
       break;
 
     case "checkout.session.async_payment_failed":

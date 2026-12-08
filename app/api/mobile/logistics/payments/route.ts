@@ -303,7 +303,7 @@ export async function POST(request: NextRequest) {
     // 6. Read the accepted quote's validity window.
     const { data: quote, error: quoteError } = await supabaseAdmin
       .from("logistics_quotes")
-      .select("id, valid_until, status")
+      .select("id, payment_expires_at, status")
       .eq("id", shipment.quote_id)
       .maybeSingle();
 
@@ -312,6 +312,31 @@ export async function POST(request: NextRequest) {
     if (!quote || quote.status !== "accepted") {
       return NextResponse.json(
         { error: "An accepted quote is required for payment." },
+        { status: 422, headers },
+      );
+    }
+
+    if (!quote.payment_expires_at) {
+      return NextResponse.json(
+        { error: "The accepted quote has no payment expiry." },
+        { status: 422, headers },
+      );
+    }
+
+    const quoteExpiryMilliseconds = new Date(
+      quote.payment_expires_at,
+    ).getTime();
+
+    if (!Number.isFinite(quoteExpiryMilliseconds)) {
+      throw new Error("The accepted quote has an invalid payment expiry.");
+    }
+
+    if (quoteExpiryMilliseconds <= Date.now()) {
+      return NextResponse.json(
+        {
+          error:
+            "The payment window for this quote has expired. Please request a new quote.",
+        },
         { status: 422, headers },
       );
     }
@@ -334,6 +359,11 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    // The server determines the actual checkout platform.
+    // An approved browser request must always return to the website,
+    // regardless of the platform value supplied by the client.
+    const checkoutPlatform: CheckoutPlatform = isWebCheckout ? "web" : platform;
+
     const baseUrl = process.env.NEXT_PUBLIC_BASE_URL;
 
     if (!baseUrl) {
@@ -349,7 +379,7 @@ export async function POST(request: NextRequest) {
 
     const cancelUrl =
       `${normalizedBaseUrl}/api/mobile/logistics/payments/return/cancel` +
-      `?platform=${encodeURIComponent(platform)}` +
+      `?platform=${encodeURIComponent(checkoutPlatform)}` +
       `&shipment_id=${encodeURIComponent(shipmentId)}`;
 
     // 8. Get the payment record through the protected database RPC.
@@ -422,15 +452,9 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // 10. Never create a Checkout Session that outlives its quote.
+    // 10. Never create a Checkout Session that outlives its payment window.
     const nowSeconds = Math.floor(Date.now() / 1000);
-    const quoteExpirySeconds = Math.floor(
-      new Date(quote.valid_until).getTime() / 1000,
-    );
-
-    if (!Number.isFinite(quoteExpirySeconds)) {
-      throw new Error("The accepted quote has an invalid expiry date.");
-    }
+    const quoteExpirySeconds = Math.floor(quoteExpiryMilliseconds / 1000);
 
     const checkoutExpirySeconds = Math.min(
       quoteExpirySeconds,
@@ -441,7 +465,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json(
         {
           error:
-            "The accepted quote is too close to expiry. Please request a new quote.",
+            "The payment window is too close to expiry to start a new checkout. Please request a new quote.",
         },
         { status: 422, headers },
       );
@@ -481,7 +505,7 @@ export async function POST(request: NextRequest) {
       shipmentId,
       quoteId: shipment.quote_id,
       clerkUserId: userId,
-      platform,
+      platform: checkoutPlatform,
     };
 
     // 13. Stripe idempotency prevents duplicate sessions during retries
@@ -569,7 +593,7 @@ export async function POST(request: NextRequest) {
     console.info("[Spaazr Logistics Checkout]", {
       paymentReference: payment.payment_reference,
       shipmentId,
-      platform,
+      platform: checkoutPlatform,
       checkoutType: isWebCheckout ? "web" : "native",
       reused: payment.reused,
     });

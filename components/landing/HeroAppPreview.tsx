@@ -1,291 +1,331 @@
-
+import Image from "next/image";
 import {
-    ArrowRight,
-    Headphones,
-    Leaf,
-    ReceiptText,
-    ShoppingBag,
-    Smartphone,
-    Store,
-    Truck,
+  ArrowRight,
+  ReceiptText,
+  ShoppingBasket,
+  ShoppingCart,
+  Smartphone,
+  Sparkles,
+  Store,
+  Truck,
 } from "lucide-react";
 
-type ServiceVariant =
-    | "groceries"
-    | "bills"
-    | "gadgets"
-    | "marketplace"
-    | "logistics";
+type ServiceVariant = "groceries" | "bills" | "gadgets" | "marketplace";
 
-type ServicePreview = {
-    title: string;
-    subtitle: string;
-    variant: ServiceVariant;
-    icon: typeof ShoppingBag;
-    position: string;
-};
-
-const serviceStyles: Record<
-    ServiceVariant,
-    {
-        background: string;
-        border: string;
-        title: string;
-        subtitle: string;
-        icon: string;
-    }
-> = {
-    groceries: {
-        background: "#3E614B",
-        border: "rgba(255,255,255,0.20)",
-        title: "#FFFFFF",
-        subtitle: "#E0EBE3",
-        icon: "rgba(255,255,255,0.15)",
-    },
-    bills: {
-        background: "#34537C",
-        border: "rgba(255,255,255,0.20)",
-        title: "#FFFFFF",
-        subtitle: "#E0E9F5",
-        icon: "rgba(255,255,255,0.15)",
-    },
-    gadgets: {
-        background: "#FA7A12",
-        border: "rgba(255,255,255,0.32)",
-        title: "#492508",
-        subtitle: "#542F13",
-        icon: "rgba(255,255,255,0.38)",
-    },
-    marketplace: {
-        background: "#56536C",
-        border: "rgba(255,255,255,0.20)",
-        title: "#FFFFFF",
-        subtitle: "#E8E4F0",
-        icon: "rgba(255,255,255,0.15)",
-    },
-    logistics: {
-        background: "#063C28",
-        border: "rgba(255,255,255,0.18)",
-        title: "#FFFFFF",
-        subtitle: "#D4E7DC",
-        icon: "rgba(255,255,255,0.14)",
-    },
-};
-
-const heroServices: ServicePreview[] = [
-    {
-        title: "Groceries",
-        subtitle: "Fresh everyday essentials",
-        variant: "groceries",
-        icon: Leaf,
-        position: "left-0 top-[12%] -rotate-3",
-    },
-    {
-        title: "Pay Bills",
-        subtitle: "Electricity, TV & data",
-        variant: "bills",
-        icon: ReceiptText,
-        position: "right-0 top-[5%] rotate-3",
-    },
-    {
-        title: "Shop Gadgets",
-        subtitle: "Tech & accessories",
-        variant: "gadgets",
-        icon: Headphones,
-        position: "left-0 bottom-[9%] rotate-2",
-    },
-    {
-        title: "Marketplace",
-        subtitle: "Discover stores & brands",
-        variant: "marketplace",
-        icon: Store,
-        position: "right-0 bottom-[5%] -rotate-2",
-    },
+const services = [
+  {
+    label: "Groceries",
+    subtitle: "Fresh everyday essentials",
+    variant: "groceries" as const,
+    Icon: ShoppingBasket,
+  },
+  {
+    label: "Pay Bills",
+    subtitle: "Easy payments",
+    variant: "bills" as const,
+    Icon: ReceiptText,
+  },
+  {
+    label: "Shop Gadgets",
+    subtitle: "Tech and accessories",
+    variant: "gadgets" as const,
+    Icon: Smartphone,
+  },
+  {
+    label: "Spaazr Marketplace",
+    subtitle: "Explore trusted vendors",
+    variant: "marketplace" as const,
+    Icon: Store,
+  },
 ];
 
-type ServicePreviewCardProps = {
-    service: ServicePreview;
+const serviceColors: Record<ServiceVariant, string> = {
+  groceries: "#3E614B",
+  bills: "#34537C",
+  gadgets: "#FA7A12",
+  marketplace: "#56536C",
 };
 
-function ServicePreviewCard({ service }: ServicePreviewCardProps) {
-    const Icon = service.icon;
-    const colors = serviceStyles[service.variant];
+function ServiceCard({
+  label,
+  subtitle,
+  variant,
+  Icon,
+}: (typeof services)[number]) {
+  const isTall = variant === "groceries" || variant === "marketplace";
 
-    return (
-        <div
-            className={`absolute z-30 hidden min-h-[110px] w-[44%] max-w-[180px] overflow-hidden rounded-[18px] border p-3 shadow-lg shadow-[#26382D]/10 transition-transform duration-300 hover:scale-[1.03] sm:block ${service.position}`}
-            style={{
-                backgroundColor: colors.background,
-                borderColor: colors.border,
-            }}
-        >
-            <div className="relative z-[2] max-w-[82%]">
-                <p
-                    className="text-sm font-extrabold leading-[19px] tracking-tight"
-                    style={{ color: colors.title }}
-                >
-                    {service.title}
-                </p>
+  return (
+    <div
+      className={`flex w-full flex-col justify-between overflow-hidden rounded-xl border p-2.5 text-white shadow-sm transition-transform duration-200 hover:-translate-y-0.5 ${
+        isTall ? "h-22 sm:h-23.5" : "h-17.5 sm:h-19"
+      }`}
+      style={{
+        backgroundColor: serviceColors[variant],
+        borderColor: serviceColors[variant],
+      }}
+    >
+      <div className="min-w-0">
+        <p className="text-[11px] font-bold leading-tight">{label}</p>
+        <p className="mt-1 text-[8px] leading-tight text-white/80">
+          {subtitle}
+        </p>
+      </div>
 
-                <p
-                    className="mt-1 text-[10px] font-medium leading-[14px]"
-                    style={{ color: colors.subtitle }}
-                >
-                    {service.subtitle}
-                </p>
-            </div>
-
-            <div
-                className="absolute bottom-2 right-2 flex size-9 items-center justify-center rounded-xl"
-                style={{ backgroundColor: colors.icon }}
-            >
-                <Icon
-                    size={20}
-                    strokeWidth={1.8}
-                    style={{ color: colors.title }}
-                />
-            </div>
-
-            <div
-                className="absolute -bottom-7 -right-5 size-20 rounded-full opacity-[0.08]"
-                style={{ backgroundColor: "#FFFFFF" }}
-            />
-        </div>
-    );
+      <Icon
+        size={18}
+        strokeWidth={1.8}
+        className="shrink-0 self-end"
+        aria-hidden="true"
+      />
+    </div>
+  );
 }
 
-type HeroAppPreviewProps = {
-    className?: string;
-};
+function MarketplaceSpotlightPreview() {
+  return (
+    <div className="relative isolate flex h-33 w-full overflow-hidden rounded-xl border border-white/15 shadow-md sm:h-35">
+      <Image
+        src="/Images/Ryan.jpeg"
+        alt=""
+        fill
+        sizes="260px"
+        loading="eager"
+        fetchPriority="high"
+        className="object-cover"
+        aria-hidden="true"
+      />
 
-export default function HeroAppPreview({
-    className = "",
-}: HeroAppPreviewProps) {
-    return (
-        <div
-            className={`relative mx-auto flex aspect-square w-full max-w-lg items-center justify-center ${className}`}
-            aria-label="Preview of Spaazr mobile app services"
-        >
-            {/* Decorative backdrop */}
-            <div
-                aria-hidden="true"
-                className="absolute size-[68%] rotate-3 rounded-[28px] bg-[#063C28] shadow-2xl shadow-[#063C28]/20 sm:rounded-[32px]"
-            />
+      <div
+        className="absolute inset-0"
+        style={{
+          background:
+            "linear-gradient(135deg, rgba(6,60,40,0.95), rgba(10,74,51,0.92))",
+        }}
+      />
 
-            <div
-                aria-hidden="true"
-                className="absolute size-[58%] rounded-full bg-[#3B9C3C]/15 blur-3xl"
-            />
+      <div
+        className="absolute -right-8 -top-8 size-28 rounded-full"
+        style={{ backgroundColor: "rgba(59,156,60,0.18)" }}
+      />
 
-            {/* Mobile phone mockup */}
-            <div className="relative z-20 aspect-[1/2] w-[42%] -rotate-3 overflow-hidden rounded-[26px] border-[4px] border-[#202820] bg-[#F7FAF7] shadow-2xl sm:rounded-[30px]">
-                {/* Phone speaker */}
-                <div className="absolute left-1/2 top-1.5 z-10 h-3 w-12 -translate-x-1/2 rounded-full bg-[#202820]" />
+      <div className="relative z-10 flex min-w-0 flex-1 flex-col items-start justify-center py-2 pl-3 pr-0">
+        <div className="mb-1 inline-flex items-center gap-1 rounded-lg bg-white/12 px-1.5 py-0.75">
+          <Sparkles size={9} color="#F28C28" aria-hidden="true" />
+          <span className="text-[7px] font-bold tracking-wide text-white">
+            EXCLUSIVE DEAL
+          </span>
+        </div>
 
-                <div className="flex h-full flex-col px-3 pb-3 pt-7 sm:px-4 sm:pt-9">
-                    {/* App header */}
-                    <div className="flex items-center justify-between gap-1">
-                        <div>
-                            <p className="text-[9px] font-medium text-[#737B73] sm:text-[10px]">
-                                Welcome back
-                            </p>
+        <h3 className="text-[15px] font-extrabold leading-tight tracking-tight text-white">
+          Today&apos;s Top Deals
+        </h3>
 
-                            <p className="text-xs font-extrabold text-[#063C28] sm:text-sm">
-                                Spaazr
-                            </p>
-                        </div>
+        <p className="mt-1 max-w-31.25 text-[8px] font-medium leading-[1.4] text-[#D4E7DC]">
+          Save up to 25% on everyday essentials &amp; tech
+        </p>
 
-                        <div className="flex size-7 items-center justify-center rounded-full bg-[#EEF7F2] text-[#063C28] sm:size-8">
-                            <Smartphone size={14} />
-                        </div>
-                    </div>
+        <div className="mt-2 inline-flex items-center gap-1 rounded-lg bg-[#F28C28] px-2 py-1.5 text-[9px] font-bold text-white shadow-md">
+          Shop Now
+          <ArrowRight size={10} aria-hidden="true" />
+        </div>
+      </div>
 
-                    {/* Featured banner */}
-                    <div className="mt-3 rounded-[14px] bg-[#063C28] p-2.5 text-white sm:mt-5 sm:rounded-2xl sm:p-3">
-                        <p className="text-[8px] text-white/70 sm:text-[10px]">
-                            Everything you need
-                        </p>
+      <div className="relative z-1 w-19 shrink-0">
+        <span className="absolute right-1.5 top-2 z-20 rounded-md bg-[#E26D5C] px-1.5 py-0.5 text-[9px] font-extrabold text-white shadow-md">
+          -25%
+        </span>
 
-                        <p className="mt-1 text-[11px] font-extrabold leading-tight sm:text-sm">
-                            All in one place.
-                        </p>
+        <Image
+          src="/Images/Ryan.jpeg"
+          alt="Featured marketplace deal"
+          width={120}
+          height={120}
+          sizes="90px"
+          className="absolute -bottom-2 -right-2 size-23.5 max-w-none rounded-xl object-cover shadow-lg"
+        />
+      </div>
+    </div>
+  );
+}
 
-                        <div className="mt-2 h-1 w-10 rounded-full bg-[#F28C28] sm:mt-3 sm:w-14" />
-                    </div>
+function LogisticsPreview() {
+  return (
+    <div className="flex min-h-12.75 items-center gap-2 overflow-hidden rounded-xl bg-shop-dark-green px-2.5 py-2">
+      <div className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-[#F28C28]">
+        <Truck size={17} color="#FFFFFF" aria-hidden="true" />
+      </div>
 
-                    <p className="mt-3 text-[9px] font-extrabold text-[#26382D] sm:mt-5 sm:text-[10px]">
-                        Explore Spaazr
-                    </p>
+      <div className="min-w-0 flex-1">
+        <p className="text-[10px] font-bold text-white">
+          Logistics &amp; Delivery
+        </p>
+        <p className="mt-0.5 text-[8px] text-[#D4E7DC]">
+          Get your orders delivered
+        </p>
+      </div>
 
-                    {/* Mini service cards */}
-                    <div className="mt-2 grid grid-cols-2 gap-1.5 sm:mt-3 sm:gap-2">
-                        <div className="rounded-[10px] border border-[#D4E8DC] bg-[#EEF7F2] p-1.5 sm:rounded-xl sm:p-2">
-                            <Leaf size={13} className="text-[#063C28] sm:size-4" />
+      <ArrowRight size={13} color="#F28C28" aria-hidden="true" />
+    </div>
+  );
+}
 
-                            <p className="mt-1 text-[8px] font-bold text-[#063C28] sm:text-[9px]">
-                                Groceries
-                            </p>
-                        </div>
+function FloatingCard({
+  variant,
+  className,
+}: {
+  variant: ServiceVariant;
+  className: string;
+}) {
+  const content = {
+    groceries: {
+      Icon: ShoppingBasket,
+      title: "Groceries",
+      subtitle: "Everyday essentials",
+      iconColor: "#3E614B",
+      background: "#EEF7F2",
+      border: "#D4E8DC",
+      titleColor: "#3E614B",
+      subtitleColor: "#556D5C",
+    },
+    bills: {
+      Icon: ReceiptText,
+      title: "Pay Bills",
+      subtitle: "Simple payments",
+      iconColor: "#34537C",
+      background: "#EEF4FA",
+      border: "#D3E1EE",
+      titleColor: "#34537C",
+      subtitleColor: "#5D738A",
+    },
+    gadgets: {
+      Icon: Smartphone,
+      title: "Shop Gadgets",
+      subtitle: "Discover new tech",
+      iconColor: "#FA7A12",
+      background: "#FEF5EE",
+      border: "#F5DFCE",
+      titleColor: "#7A3F10",
+      subtitleColor: "#856A54",
+    },
+    marketplace: {
+      Icon: Store,
+      title: "Spaazr Marketplace",
+      subtitle: "Trusted vendors",
+      iconColor: "#56536C",
+      background: "#F4EFF9",
+      border: "#E1D6ED",
+      titleColor: "#56536C",
+      subtitleColor: "#745E8E",
+    },
+  }[variant];
 
-                        <div className="rounded-[10px] border border-[#D3E1EE] bg-[#EEF4FA] p-1.5 sm:rounded-xl sm:p-2">
-                            <ReceiptText size={13} className="text-[#163B61] sm:size-4" />
+  const { Icon } = content;
 
-                            <p className="mt-1 text-[8px] font-bold text-[#163B61] sm:text-[9px]">
-                                Bills
-                            </p>
-                        </div>
+  return (
+    <div
+      className={`pointer-events-none absolute z-20 hidden w-29.5 rounded-xl border p-2.5 shadow-lg sm:block lg:w-32.5 ${className}`}
+      style={{
+        backgroundColor: content.background,
+        borderColor: content.border,
+      }}
+    >
+      <Icon size={17} color={content.iconColor} aria-hidden="true" />
 
-                        <div className="rounded-[10px] border border-[#F5DFCE] bg-[#FEF5EE] p-1.5 sm:rounded-xl sm:p-2">
-                            <Headphones size={13} className="text-[#7A3F10] sm:size-4" />
+      <p
+        className="mt-1.5 text-[10px] font-bold leading-tight"
+        style={{ color: content.titleColor }}
+      >
+        {content.title}
+      </p>
 
-                            <p className="mt-1 text-[8px] font-bold text-[#7A3F10] sm:text-[9px]">
-                                Gadgets
-                            </p>
-                        </div>
+      <p
+        className="mt-1 text-[9px] leading-tight"
+        style={{ color: content.subtitleColor }}
+      >
+        {content.subtitle}
+      </p>
+    </div>
+  );
+}
 
-                        <div className="rounded-[10px] border border-[#E1D6ED] bg-[#F4EFF9] p-1.5 sm:rounded-xl sm:p-2">
-                            <Store size={13} className="text-[#4A2A70] sm:size-4" />
+export default function HeroAppPrevieww({
+  className = "",
+}: {
+  className?: string;
+}) {
+  return (
+    <div className={`relative mx-auto w-full max-w-95 ${className}`}>
+      {/* Soft decorative background */}
+      <div className="absolute inset-x-10 inset-y-10 rounded-full bg-emerald-100/60 blur-3xl" />
 
-                            <p className="mt-1 text-[8px] font-bold text-[#4A2A70] sm:text-[9px]">
-                                Marketplace
-                            </p>
-                        </div>
-                    </div>
+      {/* Compact phone mockup */}
+      <div className="relative z-10 mx-auto w-55 rounded-[29px] border-4 border-[#202923] bg-[#202923] p-0.75 shadow-2xl sm:w-58.75">
+        <div className="overflow-hidden rounded-[22px] bg-white">
+          {/* Phone status bar */}
+          <div className="flex h-5 items-center justify-between px-3.5 text-[8px] font-semibold text-[#26352B]">
+            <span>9:41</span>
+            <div className="h-1 w-10 rounded-full bg-[#202923]" />
+            <span>● ▮</span>
+          </div>
 
-                    {/* Logistics banner */}
-                    <div className="mt-auto flex items-center gap-2 rounded-xl bg-[#063C28] p-2 text-white sm:p-3">
-                        <div className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-[#F28C28] text-white">
-                            <Truck size={14} />
-                        </div>
+          <div className="px-2 pb-2">
+            {/* App header */}
+            <div className="mb-2 flex items-center justify-between">
+              <div>
+                <p className="text-[8px] text-[#737B73]">Welcome to</p>
+                <h2 className="text-[16px] font-extrabold tracking-tight text-shop-dark-green">
+                  Spaazr<span className="text-[#F28C28]">.</span>
+                </h2>
+              </div>
 
-                        <div className="min-w-0">
-                            <p className="text-[9px] font-extrabold sm:text-[10px]">
-                                Spaazr Logistics
-                            </p>
-
-                            <p className="mt-0.5 text-[8px] text-[#D4E7DC]">
-                                Deliver with ease
-                            </p>
-                        </div>
-                    </div>
-                </div>
+              <div className="flex size-7 items-center justify-center rounded-full bg-[#EEF7F2]">
+                <ShoppingCart size={14} color="#063C28" aria-hidden="true" />
+              </div>
             </div>
 
-            {/* Floating cards use the mobile app's actual card colors */}
-            {heroServices.map((service) => (
-                <ServicePreviewCard key={service.variant} service={service} />
-            ))}
+            {/* Spotlight */}
+            <div className="mb-2">
+              <MarketplaceSpotlightPreview />
+            </div>
 
-            {/* Decorative accents */}
-            <div
-                aria-hidden="true"
-                className="absolute right-[13%] top-[28%] size-3 rounded-full bg-[#F28C28]"
-            />
+            {/* Uneven service cards */}
+            <div className="mb-2 grid grid-cols-2 items-start gap-1.5">
+              {services.map((service) => (
+                <ServiceCard key={service.variant} {...service} />
+              ))}
+            </div>
 
-            <div
-                aria-hidden="true"
-                className="absolute bottom-[15%] left-[13%] size-5 rounded-full border-4 border-[#D4E8DC]"
-            />
+            {/* Logistics */}
+            <LogisticsPreview />
+          </div>
+
+          {/* Phone bottom bezel */}
+          <div className="flex h-1.5 items-center justify-center bg-white">
+            <div className="h-1 w-12 rounded-full bg-[#202923]/20" />
+          </div>
         </div>
-    );
+      </div>
+
+      {/* Smaller floating service cards */}
+      <FloatingCard
+        variant="groceries"
+        className="left-0 top-[17%] sm:-left-3 lg:-left-5"
+      />
+
+      <FloatingCard
+        variant="bills"
+        className="right-0 top-[27%] sm:-right-3 lg:-right-5"
+      />
+
+      <FloatingCard
+        variant="gadgets"
+        className="bottom-[23%] left-0 sm:-left-3 lg:-left-5"
+      />
+
+      <FloatingCard
+        variant="marketplace"
+        className="bottom-[12%] right-0 sm:-right-3 lg:-right-5"
+      />
+    </div>
+  );
 }

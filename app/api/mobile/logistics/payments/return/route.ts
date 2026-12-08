@@ -8,7 +8,7 @@ export const runtime = "nodejs";
 const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
-function getWebResultUrl(sessionId?: string) {
+function getWebResultUrl(sessionId?: string, shipmentId?: string) {
   const baseUrl = process.env.NEXT_PUBLIC_BASE_URL;
 
   if (!baseUrl) {
@@ -24,6 +24,10 @@ function getWebResultUrl(sessionId?: string) {
     url.searchParams.set("session_id", sessionId);
   }
 
+  if (shipmentId && UUID_PATTERN.test(shipmentId)) {
+    url.searchParams.set("shipment_id", shipmentId);
+  }
+
   return url;
 }
 
@@ -35,9 +39,7 @@ export async function GET(request: NextRequest) {
       return NextResponse.redirect(getWebResultUrl(), 303);
     }
 
-    // Retrieve the authoritative Stripe Checkout Session.
     const session = await stripe.checkout.sessions.retrieve(sessionId);
-
     const metadata = session.metadata;
 
     if (
@@ -56,8 +58,6 @@ export async function GET(request: NextRequest) {
       return NextResponse.redirect(getWebResultUrl(), 303);
     }
 
-    // Confirm that this is the exact session attached to this
-    // Logistics payment record. Never update payment status here.
     const { data: payment, error } = await supabaseAdmin
       .from("logistics_payments")
       .select("id, shipment_id, stripe_checkout_session_id")
@@ -77,12 +77,15 @@ export async function GET(request: NextRequest) {
     }
 
     if (platform === "web") {
-      return NextResponse.redirect(getWebResultUrl(session.id), 303);
+      return NextResponse.redirect(
+        getWebResultUrl(undefined, payment.shipment_id),
+        303,
+      );
     }
 
+    // The app independently authenticates and retrieves payment status.
     const deepLink = new URL("spaazr://logistics/payment/success");
-
-    deepLink.searchParams.set("session_id", session.id);
+    deepLink.searchParams.set("shipment_id", payment.shipment_id);
 
     return NextResponse.redirect(deepLink, 303);
   } catch (error) {

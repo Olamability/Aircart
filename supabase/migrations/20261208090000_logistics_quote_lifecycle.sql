@@ -1,3 +1,4 @@
+BEGIN;
 -- ============================================================
 -- SPAAZR LOGISTICS: QUOTE CREATION AND ACCEPTANCE
 -- ============================================================
@@ -297,7 +298,9 @@ BEGIN
   END IF;
 
   UPDATE public.logistics_quotes
-  SET status = 'accepted'
+  SET
+    status = 'accepted',
+    payment_expires_at = now() + interval '24 hours'
   WHERE id = p_quote_id
     AND status = 'issued'
     AND valid_until > now()
@@ -331,3 +334,93 @@ GRANT EXECUTE ON FUNCTION public.create_logistics_quote(
 GRANT EXECUTE ON FUNCTION public.accept_logistics_quote(
   text, uuid
 ) TO service_role;
+
+-- ------------------------------------------------------------
+-- 4. VALIDATE SHIPMENTS AGAINST PAYMENT EXPIRY
+-- ------------------------------------------------------------
+
+CREATE OR REPLACE FUNCTION public.validate_logistics_shipment_quote()
+RETURNS trigger
+LANGUAGE plpgsql
+AS $$
+DECLARE
+  quote_record record;
+BEGIN
+  IF NEW.quote_id IS NULL THEN
+    RETURN NEW;
+  END IF;
+
+  SELECT
+    owner_type,
+    customer_clerk_user_id,
+    business_id,
+    status,
+    payment_expires_at
+  INTO quote_record
+  FROM public.logistics_quotes
+  WHERE id = NEW.quote_id
+  FOR SHARE;
+
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Logistics quote not found';
+  END IF;
+
+  IF quote_record.owner_type IS DISTINCT FROM NEW.owner_type
+     OR quote_record.customer_clerk_user_id
+        IS DISTINCT FROM NEW.customer_clerk_user_id
+     OR quote_record.business_id
+        IS DISTINCT FROM NEW.business_id THEN
+    RAISE EXCEPTION 'Quote ownership does not match shipment ownership';
+  END IF;
+
+  IF quote_record.status IS DISTINCT FROM 'accepted'
+     OR quote_record.payment_expires_at IS NULL
+     OR quote_record.payment_expires_at <= now() THEN
+    RAISE EXCEPTION 'Quote must be accepted and within its payment window';
+  END IF;
+
+  RETURN NEW;
+END;
+$$;
+-- ------------------------------------------------------------
+-- 5. UPDATE SHIPMENT CREATION TO USE PAYMENT EXPIRY
+-- ------------------------------------------------------------
+
+DO $$
+DECLARE
+  v_definition text;
+  v_old_condition text := 'v_quote.valid_until <= now()';
+  v_new_condition text :=
+    'v_quote.payment_expires_at IS NULL OR v_quote.payment_expires_at <= now()';
+  v_occurrences integer;
+BEGIN
+  SELECT pg_get_functiondef(
+    'public.create_logistics_shipment(text, jsonb)'::regprocedure
+  )
+  INTO v_definition;
+
+  IF v_definition IS NULL THEN
+    RAISE EXCEPTION 'Shipment creation function was not found';
+  END IF;
+
+  v_occurrences := (
+    length(v_definition)
+    - length(replace(v_definition, v_old_condition, ''))
+  ) / length(v_old_condition);
+
+  IF v_occurrences <> 1 THEN
+    RAISE EXCEPTION
+      'Expected exactly one shipment quote expiry condition; found %',
+      v_occurrences;
+  END IF;
+
+  v_definition := replace(
+    v_definition,
+    v_old_condition,
+    v_new_condition
+  );
+
+  EXECUTE v_definition;
+END;
+$$;
+COMMIT;

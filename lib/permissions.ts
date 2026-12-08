@@ -1,4 +1,3 @@
-
 export const roles = {
   customer: "customer",
   vendor: "vendor",
@@ -7,13 +6,22 @@ export const roles = {
   product_manager: "product_manager",
 } as const;
 
+export const logisticsRoles = {
+  driver: "driver",
+  logistics_support: "logistics_support",
+  logistics_dispatcher: "logistics_dispatcher",
+  logistics_manager: "logistics_manager",
+} as const;
+
 export const permissions = {
+  // Marketplace products
   products_view: "products.view",
   products_create: "products.create",
   products_update: "products.update",
   products_delete: "products.delete",
   products_publish: "products.publish",
 
+  // Vendors
   vendors_view: "vendors.view",
   vendors_create: "vendors.create",
   vendors_update: "vendors.update",
@@ -21,65 +29,135 @@ export const permissions = {
   vendors_approve: "vendors.approve",
   vendors_suspend: "vendors.suspend",
 
+  // Categories
   categories_view: "categories.view",
   categories_create: "categories.create",
   categories_update: "categories.update",
   categories_delete: "categories.delete",
 
+  // Brands
   brands_view: "brands.view",
   brands_create: "brands.create",
   brands_update: "brands.update",
   brands_delete: "brands.delete",
 
+  // Orders
   orders_view: "orders.view",
   orders_update: "orders.update",
 
+  // Customers
   customers_view: "customers.view",
   customers_update: "customers.update",
   customers_suspend: "customers.suspend",
 
+  // Services
   services_view: "services.view",
   services_create: "services.create",
   services_update: "services.update",
   services_delete: "services.delete",
 
+  // Inventory
   inventory_view: "inventory.view",
   inventory_update: "inventory.update",
 
+  // Platform settings
   settings_manage: "settings.manage",
 
+  // Vendor profile
   vendor_profile_view: "vendor_profile.view",
   vendor_profile_update: "vendor_profile.update",
 
+  // Approvals
   approvals_view: "approvals.view",
   approvals_manage: "approvals.manage",
 
-  // Product review moderation
+  // Reviews
   reviews_view: "reviews.view",
   reviews_moderate: "reviews.moderate",
 
+  // Transactions
   transactions_view: "transactions.view",
 
+  // Compliance
   compliance_view: "compliance.view",
   compliance_manage: "compliance.manage",
 
+  // Disputes
   disputes_view: "disputes.view",
   disputes_manage: "disputes.manage",
 
+  // Existing marketplace/vendor shipping permissions.
+  // These are intentionally separate from Spaazr Logistics.
   shipping_view: "shipping.view",
   shipping_manage: "shipping.manage",
 
+  // Platform telemetry and financial oversight
   telemetry_view: "telemetry.view",
   ledger_view: "ledger.view",
 
   platform_metrics: "platform.metrics",
   platform_fees: "platform.fees",
 
+  // Platform administration
   admin_manage: "admin.manage",
   role_delegation: "role.delegation",
   webhooks_manage: "webhooks.manage",
   platform_settings: "platform.settings",
+
+  // =========================================================
+  // SPAAZR LOGISTICS PERMISSIONS
+  // =========================================================
+
+  // Shipment operations
+  logistics_shipments_view: "logistics.shipments.view",
+  logistics_shipments_manage: "logistics.shipments.manage",
+
+  // Dispatch and assignments
+  logistics_dispatch_view: "logistics.dispatch.view",
+  logistics_dispatch_manage: "logistics.dispatch.manage",
+  logistics_assignments_view: "logistics.assignments.view",
+  logistics_assignments_manage: "logistics.assignments.manage",
+
+  // Driver operations
+  logistics_drivers_view: "logistics.drivers.view",
+  logistics_drivers_manage: "logistics.drivers.manage",
+  logistics_driver_verification: "logistics.drivers.verify",
+
+  // Vehicles
+  logistics_vehicles_view: "logistics.vehicles.view",
+  logistics_vehicles_manage: "logistics.vehicles.manage",
+
+  // Tracking and delivery execution
+  logistics_tracking_view: "logistics.tracking.view",
+  logistics_location_update: "logistics.location.update",
+  logistics_delivery_update: "logistics.delivery.update",
+  logistics_pod_submit: "logistics.pod.submit",
+
+  // Exceptions and returns
+  logistics_exceptions_view: "logistics.exceptions.view",
+  logistics_exceptions_manage: "logistics.exceptions.manage",
+  logistics_returns_view: "logistics.returns.view",
+  logistics_returns_manage: "logistics.returns.manage",
+
+  // Pricing and delivery zones
+  logistics_pricing_view: "logistics.pricing.view",
+  logistics_pricing_manage: "logistics.pricing.manage",
+  logistics_zones_manage: "logistics.zones.manage",
+
+  // Reporting and configuration
+  logistics_reports_view: "logistics.reports.view",
+  logistics_settings_manage: "logistics.settings.manage",
 } as const;
+
+export type Permission = (typeof permissions)[keyof typeof permissions];
+
+export type Role = keyof typeof roles;
+
+export type LogisticsRole = keyof typeof logisticsRoles;
+
+// =============================================================
+// EXISTING PLATFORM ROLE PERMISSIONS
+// =============================================================
 
 export const rolePermissions = {
   customer: [],
@@ -157,7 +235,6 @@ export const rolePermissions = {
     permissions.approvals_view,
     permissions.approvals_manage,
 
-    // Product review moderation
     permissions.reviews_view,
     permissions.reviews_moderate,
 
@@ -173,6 +250,85 @@ export const rolePermissions = {
     permissions.settings_manage,
   ],
 
-  // Super Admin automatically receives every defined permission.
+  // Super Admin receives every registered permission.
   super_admin: Object.values(permissions),
+} as const;
+
+// =============================================================
+// SPAAZR LOGISTICS OPERATIONAL ROLE PERMISSIONS
+// =============================================================
+
+export const logisticsRolePermissions = {
+  // Drivers only receive operational capabilities.
+  // Actual shipment access must additionally verify assignment,
+  // active driver status and shipment-specific authorization.
+  driver: [
+    permissions.logistics_shipments_view,
+    permissions.logistics_tracking_view,
+    permissions.logistics_location_update,
+    permissions.logistics_delivery_update,
+    permissions.logistics_pod_submit,
+    permissions.logistics_exceptions_view,
+    permissions.logistics_returns_view,
+  ],
+
+  // Support personnel can assist with customer delivery issues.
+  // They cannot dispatch drivers or change pricing.
+  logistics_support: [
+    permissions.logistics_shipments_view,
+    permissions.logistics_tracking_view,
+    permissions.logistics_exceptions_view,
+    permissions.logistics_exceptions_manage,
+    permissions.logistics_returns_view,
+  ],
+
+  // Dispatchers coordinate operational execution.
+  logistics_dispatcher: [
+    permissions.logistics_shipments_view,
+    permissions.logistics_dispatch_view,
+    permissions.logistics_dispatch_manage,
+    permissions.logistics_assignments_view,
+    permissions.logistics_assignments_manage,
+    permissions.logistics_drivers_view,
+    permissions.logistics_vehicles_view,
+    permissions.logistics_tracking_view,
+    permissions.logistics_exceptions_view,
+    permissions.logistics_returns_view,
+    permissions.logistics_reports_view,
+  ],
+
+  // Logistics managers oversee the complete Logistics operation.
+  // They do not automatically receive platform-wide authority.
+  logistics_manager: [
+    permissions.logistics_shipments_view,
+    permissions.logistics_shipments_manage,
+
+    permissions.logistics_dispatch_view,
+    permissions.logistics_dispatch_manage,
+
+    permissions.logistics_assignments_view,
+    permissions.logistics_assignments_manage,
+
+    permissions.logistics_drivers_view,
+    permissions.logistics_drivers_manage,
+    permissions.logistics_driver_verification,
+
+    permissions.logistics_vehicles_view,
+    permissions.logistics_vehicles_manage,
+
+    permissions.logistics_tracking_view,
+
+    permissions.logistics_exceptions_view,
+    permissions.logistics_exceptions_manage,
+
+    permissions.logistics_returns_view,
+    permissions.logistics_returns_manage,
+
+    permissions.logistics_pricing_view,
+    permissions.logistics_pricing_manage,
+    permissions.logistics_zones_manage,
+
+    permissions.logistics_reports_view,
+    permissions.logistics_settings_manage,
+  ],
 } as const;

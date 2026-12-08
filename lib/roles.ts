@@ -1,8 +1,32 @@
 import { auth, clerkClient } from "@clerk/nextjs/server";
-import { rolePermissions } from "./permissions";
+import { rolePermissions, logisticsRolePermissions } from "./permissions";
 import { client as sanityClient } from "@/sanity/lib/client";
 
 export type Role = keyof typeof rolePermissions;
+
+export type LogisticsRole = keyof typeof logisticsRolePermissions;
+
+// =============================================================
+// ROLE VALIDATION
+// =============================================================
+
+export const isRole = (value: unknown): value is Role => {
+  return (
+    typeof value === "string" &&
+    Object.prototype.hasOwnProperty.call(rolePermissions, value)
+  );
+};
+
+export const isLogisticsRole = (value: unknown): value is LogisticsRole => {
+  return (
+    typeof value === "string" &&
+    Object.prototype.hasOwnProperty.call(logisticsRolePermissions, value)
+  );
+};
+
+// =============================================================
+// PLATFORM ROLE
+// =============================================================
 
 export const getUserRole = async (): Promise<Role | null> => {
   const { sessionClaims } = await auth();
@@ -10,12 +34,46 @@ export const getUserRole = async (): Promise<Role | null> => {
   if (!sessionClaims) {
     return null;
   }
+
   const role = sessionClaims.metadata?.role;
-  if (typeof role === "string" && role in rolePermissions) {
-    return role as Role;
+
+  if (isRole(role)) {
+    return role;
   }
+
+  // Preserve existing behavior for authenticated users
+  // whose role is missing or invalid.
   return "customer";
 };
+
+// =============================================================
+// LOGISTICS OPERATIONAL ROLES
+// =============================================================
+
+export const getUserLogisticsRoles = async (): Promise<LogisticsRole[]> => {
+  const { sessionClaims } = await auth();
+
+  if (!sessionClaims) {
+    return [];
+  }
+
+  // Clerk's generated session type currently declares only
+  // the platform role. Read additional metadata safely.
+  const metadata = sessionClaims.metadata as
+    Record<string, unknown> | undefined;
+
+  const assignedRoles = metadata?.logisticsRoles;
+
+  if (!Array.isArray(assignedRoles)) {
+    return [];
+  }
+
+  return [...new Set(assignedRoles.filter(isLogisticsRole))];
+};
+
+// =============================================================
+// CLERK USER METRICS
+// =============================================================
 
 export interface ClerkUserMetrics {
   totalUsers: number;
@@ -38,6 +96,10 @@ export interface ClerkUserMetrics {
   error?: string;
 }
 
+// =============================================================
+// AUDIT LOG
+// =============================================================
+
 export interface AuditLogEntry {
   id: string;
   action: string;
@@ -45,6 +107,10 @@ export interface AuditLogEntry {
   timestamp: number;
   details?: string;
 }
+
+// =============================================================
+// CLERK USER DATA
+// =============================================================
 
 export interface ClerkUserData {
   id: string;
@@ -54,7 +120,13 @@ export interface ClerkUserData {
   email: string;
   phone: string | null;
   imageUrl: string;
+
+  // Existing platform role
   role: Role;
+
+  // Additional Logistics operational roles
+  logisticsRoles: LogisticsRole[];
+
   banned: boolean;
   locked: boolean;
   verificationStatus: "verified" | "pending" | "unverified";
@@ -66,27 +138,60 @@ export interface ClerkUserData {
   auditLog: AuditLogEntry[];
 }
 
-const executeWithRetry = async <T>(fn: () => Promise<T>, retries = 3, delay = 500): Promise<T> => {
+// =============================================================
+// METADATA HELPERS
+// =============================================================
+
+const getLogisticsRolesFromMetadata = (value: unknown): LogisticsRole[] => {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+
+  return [...new Set(value.filter(isLogisticsRole))];
+};
+
+// =============================================================
+// CLERK API RETRY
+// =============================================================
+
+const executeWithRetry = async <T>(
+  fn: () => Promise<T>,
+  retries = 3,
+  delay = 500,
+): Promise<T> => {
   let lastError: unknown;
+
   for (let i = 0; i < retries; i++) {
     try {
       return await fn();
     } catch (err) {
       lastError = err;
+
       if (i < retries - 1) {
         await new Promise((resolve) => setTimeout(resolve, delay * (i + 1)));
       }
     }
   }
+
   throw lastError;
 };
+
+// =============================================================
+// CLERK USER METRICS
+// =============================================================
 
 export const getClerkUserMetrics = async (): Promise<ClerkUserMetrics> => {
   try {
     const client = await clerkClient();
+
     const [totalUsers, userList] = await Promise.all([
       executeWithRetry(() => client.users.getCount()),
-      executeWithRetry(() => client.users.getUserList({ limit: 100, orderBy: "-created_at" })),
+      executeWithRetry(() =>
+        client.users.getUserList({
+          limit: 100,
+          orderBy: "-created_at",
+        }),
+      ),
     ]);
 
     let activeUsers = 0;
@@ -101,6 +206,7 @@ export const getClerkUserMetrics = async (): Promise<ClerkUserMetrics> => {
 
     for (const user of userList.data) {
       const isRestricted = Boolean(user.banned || user.locked);
+
       if (isRestricted) {
         restrictedUsers++;
       } else {
@@ -108,6 +214,7 @@ export const getClerkUserMetrics = async (): Promise<ClerkUserMetrics> => {
       }
 
       const role = user.publicMetadata?.role;
+
       if (role === "super_admin") {
         superAdmins++;
       } else if (role === "admin") {
@@ -125,13 +232,15 @@ export const getClerkUserMetrics = async (): Promise<ClerkUserMetrics> => {
           [user.firstName, user.lastName].filter(Boolean).join(" ") ||
           user.username ||
           "User";
+
         const email =
           user.emailAddresses?.[0]?.emailAddress || "No email on record";
+
         recentUsers.push({
           id: user.id,
           name,
           email,
-          role: typeof role === "string" && role in rolePermissions ? role : "customer",
+          role: isRole(role) ? role : "customer",
           createdAt: user.createdAt,
           banned: isRestricted,
         });
@@ -152,6 +261,7 @@ export const getClerkUserMetrics = async (): Promise<ClerkUserMetrics> => {
     };
   } catch (error) {
     console.error("Error fetching Clerk user metrics:", error);
+
     return {
       totalUsers: 0,
       activeUsers: 0,
@@ -163,10 +273,15 @@ export const getClerkUserMetrics = async (): Promise<ClerkUserMetrics> => {
       superAdmins: 0,
       recentUsers: [],
       isAvailable: false,
-      error: error instanceof Error ? error.message : "Clerk service unavailable",
+      error:
+        error instanceof Error ? error.message : "Clerk service unavailable",
     };
   }
 };
+
+// =============================================================
+// SUPER ADMIN USER FILTERS
+// =============================================================
 
 export interface SuperAdminUserFilters {
   query?: string;
@@ -175,29 +290,49 @@ export interface SuperAdminUserFilters {
   verification?: string;
 }
 
-export const getSuperAdminUsers = async (filters: SuperAdminUserFilters = {}) => {
+// =============================================================
+// SUPER ADMIN USER LIST
+// =============================================================
+
+export const getSuperAdminUsers = async (
+  filters: SuperAdminUserFilters = {},
+) => {
   try {
     const clerk = await clerkClient();
+
     const userList = await executeWithRetry(() =>
-      clerk.users.getUserList({ limit: 200, orderBy: "-created_at" })
+      clerk.users.getUserList({
+        limit: 200,
+        orderBy: "-created_at",
+      }),
     );
 
     const users: ClerkUserData[] = userList.data.map((u) => {
       const email = u.emailAddresses?.[0]?.emailAddress || "No email on record";
+
       const phone = u.phoneNumbers?.[0]?.phoneNumber || null;
+
       const roleStr = u.publicMetadata?.role;
-      const role: Role =
-        typeof roleStr === "string" && roleStr in rolePermissions
-          ? (roleStr as Role)
-          : "customer";
+
+      const role: Role = isRole(roleStr) ? roleStr : "customer";
+
+      const assignedLogisticsRoles = getLogisticsRolesFromMetadata(
+        u.publicMetadata?.logisticsRoles,
+      );
 
       const verificationStatus =
-        (u.publicMetadata?.verificationStatus as "verified" | "pending" | "unverified") ||
-        (u.emailAddresses?.[0]?.verification?.status === "verified" ? "verified" : "unverified");
+        (u.publicMetadata?.verificationStatus as
+          "verified" | "pending" | "unverified") ||
+        (u.emailAddresses?.[0]?.verification?.status === "verified"
+          ? "verified"
+          : "unverified");
 
       const flagged = Boolean(u.publicMetadata?.flagged);
+
       const flagReason =
-        typeof u.publicMetadata?.flagReason === "string" ? u.publicMetadata.flagReason : undefined;
+        typeof u.publicMetadata?.flagReason === "string"
+          ? u.publicMetadata.flagReason
+          : undefined;
 
       const auditLog = Array.isArray(u.publicMetadata?.auditLog)
         ? (u.publicMetadata.auditLog as AuditLogEntry[])
@@ -212,6 +347,7 @@ export const getSuperAdminUsers = async (filters: SuperAdminUserFilters = {}) =>
         phone,
         imageUrl: u.imageUrl,
         role,
+        logisticsRoles: assignedLogisticsRoles,
         banned: Boolean(u.banned),
         locked: Boolean(u.locked),
         verificationStatus,
@@ -228,8 +364,11 @@ export const getSuperAdminUsers = async (filters: SuperAdminUserFilters = {}) =>
 
     if (filters.query && filters.query.trim()) {
       const q = filters.query.trim().toLowerCase();
+
       filtered = filtered.filter((u) => {
-        const fullName = `${u.firstName || ""} ${u.lastName || ""}`.toLowerCase();
+        const fullName =
+          `${u.firstName || ""} ${u.lastName || ""}`.toLowerCase();
+
         return (
           fullName.includes(q) ||
           u.email.toLowerCase().includes(q) ||
@@ -256,7 +395,9 @@ export const getSuperAdminUsers = async (filters: SuperAdminUserFilters = {}) =>
     }
 
     if (filters.verification && filters.verification !== "all") {
-      filtered = filtered.filter((u) => u.verificationStatus === filters.verification);
+      filtered = filtered.filter(
+        (u) => u.verificationStatus === filters.verification,
+      );
     }
 
     return {
@@ -267,6 +408,7 @@ export const getSuperAdminUsers = async (filters: SuperAdminUserFilters = {}) =>
     };
   } catch (error) {
     console.error("Error fetching super admin users:", error);
+
     return {
       users: [],
       totalCount: 0,
@@ -277,29 +419,46 @@ export const getSuperAdminUsers = async (filters: SuperAdminUserFilters = {}) =>
   }
 };
 
+// =============================================================
+// SUPER ADMIN USER DETAIL
+// =============================================================
+
 export const getSuperAdminUserDetail = async (userId: string) => {
   try {
     const clerk = await clerkClient();
+
     const [user, sessions] = await Promise.all([
       executeWithRetry(() => clerk.users.getUser(userId)),
-      executeWithRetry(() => clerk.sessions.getSessionList({ userId })).catch(() => ({ data: [] })),
+      executeWithRetry(() => clerk.sessions.getSessionList({ userId })).catch(
+        () => ({ data: [] }),
+      ),
     ]);
 
     const email = user.emailAddresses?.[0]?.emailAddress || "";
+
     const phone = user.phoneNumbers?.[0]?.phoneNumber || null;
+
     const roleStr = user.publicMetadata?.role;
-    const role: Role =
-      typeof roleStr === "string" && roleStr in rolePermissions
-        ? (roleStr as Role)
-        : "customer";
+
+    const role: Role = isRole(roleStr) ? roleStr : "customer";
+
+    const assignedLogisticsRoles = getLogisticsRolesFromMetadata(
+      user.publicMetadata?.logisticsRoles,
+    );
 
     const verificationStatus =
-      (user.publicMetadata?.verificationStatus as "verified" | "pending" | "unverified") ||
-      (user.emailAddresses?.[0]?.verification?.status === "verified" ? "verified" : "unverified");
+      (user.publicMetadata?.verificationStatus as
+        "verified" | "pending" | "unverified") ||
+      (user.emailAddresses?.[0]?.verification?.status === "verified"
+        ? "verified"
+        : "unverified");
 
     const flagged = Boolean(user.publicMetadata?.flagged);
+
     const flagReason =
-      typeof user.publicMetadata?.flagReason === "string" ? user.publicMetadata.flagReason : undefined;
+      typeof user.publicMetadata?.flagReason === "string"
+        ? user.publicMetadata.flagReason
+        : undefined;
 
     const auditLog = Array.isArray(user.publicMetadata?.auditLog)
       ? (user.publicMetadata.auditLog as AuditLogEntry[])
@@ -314,6 +473,7 @@ export const getSuperAdminUserDetail = async (userId: string) => {
       phone,
       imageUrl: user.imageUrl,
       role,
+      logisticsRoles: assignedLogisticsRoles,
       banned: Boolean(user.banned),
       locked: Boolean(user.locked),
       verificationStatus,
@@ -350,15 +510,26 @@ export const getSuperAdminUserDetail = async (userId: string) => {
           "productCount": count(*[_type == "product" && vendor._ref == ^._id])
         }
       }`,
-      { userId, email }
+      { userId, email },
     );
 
-    const totalSpend = (sanityData.orders || []).reduce((acc: number, o: { paymentStatus?: string; status?: string; totalPrice?: number }) => {
-      if (o.paymentStatus === "paid" || o.status === "delivered") {
-        return acc + (o.totalPrice || 0);
-      }
-      return acc;
-    }, 0);
+    const totalSpend = (sanityData.orders || []).reduce(
+      (
+        acc: number,
+        o: {
+          paymentStatus?: string;
+          status?: string;
+          totalPrice?: number;
+        },
+      ) => {
+        if (o.paymentStatus === "paid" || o.status === "delivered") {
+          return acc + (o.totalPrice || 0);
+        }
+
+        return acc;
+      },
+      0,
+    );
 
     return {
       user: userData,
@@ -370,6 +541,7 @@ export const getSuperAdminUserDetail = async (userId: string) => {
     };
   } catch (error) {
     console.error("Error fetching super admin user detail:", error);
+
     return null;
   }
 };

@@ -12,12 +12,15 @@ import {
   Save,
   Clock,
   UserCheck,
-  UserX,
   Flag,
+  Truck,
 } from "lucide-react";
-import type { ClerkUserData, Role } from "@/lib/roles";
+
+import type { ClerkUserData, Role, LogisticsRole } from "@/lib/roles";
+
 import {
   updateUserRoleAction,
+  updateUserLogisticsRolesAction,
   toggleUserSuspensionAction,
   toggleUserLockAction,
   updateUserProfileInfoAction,
@@ -25,6 +28,7 @@ import {
   toggleUserFlagAction,
   revokeUserSessionsAction,
 } from "@/actions/superAdminUserActions";
+
 import StatusBadge from "./StatusBadge";
 
 interface SuperAdminUserControlProps {
@@ -32,35 +36,88 @@ interface SuperAdminUserControlProps {
   activeSessionsCount: number;
 }
 
+const logisticsRoleOptions: {
+  value: LogisticsRole;
+  label: string;
+  description: string;
+}[] = [
+  {
+    value: "driver",
+    label: "Driver",
+    description: "Executes assigned deliveries and submits delivery updates.",
+  },
+  {
+    value: "logistics_support",
+    label: "Logistics Support",
+    description: "Handles delivery enquiries and operational support.",
+  },
+  {
+    value: "logistics_dispatcher",
+    label: "Logistics Dispatcher",
+    description: "Coordinates dispatch operations and driver assignments.",
+  },
+  {
+    value: "logistics_manager",
+    label: "Logistics Manager",
+    description:
+      "Oversees Logistics operations, drivers, vehicles and configuration.",
+  },
+];
+
 export default function SuperAdminUserControl({
   user,
   activeSessionsCount,
 }: SuperAdminUserControlProps) {
   const [isPending, startTransition] = useTransition();
-  const [feedback, setFeedback] = useState<{ type: "success" | "error"; message: string } | null>(
-    null
-  );
 
-  // Form states
+  const [feedback, setFeedback] = useState<{
+    type: "success" | "error";
+    message: string;
+  } | null>(null);
+
+  // Platform role state
   const [selectedRole, setSelectedRole] = useState<Role>(user.role);
+
+  // Logistics operational role state
+  const initialLogisticsRoles = Array.from(new Set(user.logisticsRoles || []));
+
+  const [selectedLogisticsRoles, setSelectedLogisticsRoles] = useState<
+    LogisticsRole[]
+  >(initialLogisticsRoles);
+
+  const [savedLogisticsRoles, setSavedLogisticsRoles] = useState<
+    LogisticsRole[]
+  >(initialLogisticsRoles);
+
+  // Account profile state
   const [firstName, setFirstName] = useState(user.firstName || "");
   const [lastName, setLastName] = useState(user.lastName || "");
   const [username, setUsername] = useState(user.username || "");
-  const [verificationStatus, setVerificationStatus] = useState<"verified" | "pending" | "unverified">(
-    user.verificationStatus
-  );
+
+  // Verification and compliance state
+  const [verificationStatus, setVerificationStatus] = useState<
+    "verified" | "pending" | "unverified"
+  >(user.verificationStatus);
+
   const [flagReason, setFlagReason] = useState(user.flagReason || "");
+
   const [suspendReason, setSuspendReason] = useState("");
 
   const clearFeedbackAfterDelay = () => {
     setTimeout(() => setFeedback(null), 4000);
   };
 
+  // Platform role assignment
   const handleRoleChange = () => {
     startTransition(async () => {
       try {
         const res = await updateUserRoleAction(user.id, selectedRole);
-        setFeedback({ type: "success", message: res.message });
+
+        setFeedback({
+          type: "success",
+          message: res.message,
+        });
+
         clearFeedbackAfterDelay();
       } catch (err) {
         setFeedback({
@@ -71,27 +128,81 @@ export default function SuperAdminUserControl({
     });
   };
 
-  const handleToggleSuspension = (suspend: boolean) => {
+  // Logistics operational role selection
+  const handleLogisticsRoleToggle = (role: LogisticsRole) => {
+    setSelectedLogisticsRoles((current) =>
+      current.includes(role)
+        ? current.filter((item) => item !== role)
+        : [...current, role],
+    );
+  };
+
+  // Save Logistics operational roles
+  const handleLogisticsRolesSave = () => {
     startTransition(async () => {
       try {
-        const res = await toggleUserSuspensionAction(user.id, suspend, suspendReason);
-        setFeedback({ type: "success", message: res.message });
-        setSuspendReason("");
+        const rolesToSave = [...selectedLogisticsRoles];
+
+        const res = await updateUserLogisticsRolesAction(user.id, rolesToSave);
+
+        setSavedLogisticsRoles(rolesToSave);
+
+        setFeedback({
+          type: "success",
+          message: res.message,
+        });
+
         clearFeedbackAfterDelay();
       } catch (err) {
         setFeedback({
           type: "error",
-          message: err instanceof Error ? err.message : "Suspension toggle failed",
+          message:
+            err instanceof Error
+              ? err.message
+              : "Failed to update Logistics roles",
         });
       }
     });
   };
 
+  // Account suspension
+  const handleToggleSuspension = (suspend: boolean) => {
+    startTransition(async () => {
+      try {
+        const res = await toggleUserSuspensionAction(
+          user.id,
+          suspend,
+          suspendReason,
+        );
+
+        setFeedback({
+          type: "success",
+          message: res.message,
+        });
+
+        setSuspendReason("");
+        clearFeedbackAfterDelay();
+      } catch (err) {
+        setFeedback({
+          type: "error",
+          message:
+            err instanceof Error ? err.message : "Suspension toggle failed",
+        });
+      }
+    });
+  };
+
+  // Account lock
   const handleToggleLock = (lock: boolean) => {
     startTransition(async () => {
       try {
         const res = await toggleUserLockAction(user.id, lock);
-        setFeedback({ type: "success", message: res.message });
+
+        setFeedback({
+          type: "success",
+          message: res.message,
+        });
+
         clearFeedbackAfterDelay();
       } catch (err) {
         setFeedback({
@@ -102,8 +213,10 @@ export default function SuperAdminUserControl({
     });
   };
 
+  // Profile information
   const handleUpdateProfile = (e: React.FormEvent) => {
     e.preventDefault();
+
     startTransition(async () => {
       try {
         const res = await updateUserProfileInfoAction(user.id, {
@@ -111,7 +224,12 @@ export default function SuperAdminUserControl({
           lastName,
           username,
         });
-        setFeedback({ type: "success", message: res.message });
+
+        setFeedback({
+          type: "success",
+          message: res.message,
+        });
+
         clearFeedbackAfterDelay();
       } catch (err) {
         setFeedback({
@@ -122,68 +240,104 @@ export default function SuperAdminUserControl({
     });
   };
 
-  const handleVerificationChange = (newStatus: "verified" | "pending" | "unverified") => {
+  // Verification status
+  const handleVerificationChange = (
+    newStatus: "verified" | "pending" | "unverified",
+  ) => {
     setVerificationStatus(newStatus);
+
     startTransition(async () => {
       try {
         const res = await updateUserVerificationAction(user.id, newStatus);
-        setFeedback({ type: "success", message: res.message });
+
+        setFeedback({
+          type: "success",
+          message: res.message,
+        });
+
         clearFeedbackAfterDelay();
       } catch (err) {
+        setVerificationStatus(user.verificationStatus);
+
         setFeedback({
           type: "error",
-          message: err instanceof Error ? err.message : "Verification update failed",
+          message:
+            err instanceof Error ? err.message : "Verification update failed",
         });
       }
     });
   };
 
+  // Account compliance flag
   const handleToggleFlag = (flagged: boolean) => {
     startTransition(async () => {
       try {
         const res = await toggleUserFlagAction(user.id, flagged, flagReason);
-        setFeedback({ type: "success", message: res.message });
-        if (!flagged) setFlagReason("");
+
+        setFeedback({
+          type: "success",
+          message: res.message,
+        });
+
+        if (!flagged) {
+          setFlagReason("");
+        }
+
         clearFeedbackAfterDelay();
       } catch (err) {
         setFeedback({
           type: "error",
-          message: err instanceof Error ? err.message : "Flag toggle failed",
+          message:
+            err instanceof Error ? err.message : "Account flag update failed",
         });
       }
     });
   };
 
+  // Revoke active sessions
   const handleRevokeSessions = () => {
     startTransition(async () => {
       try {
         const res = await revokeUserSessionsAction(user.id);
-        setFeedback({ type: "success", message: res.message });
+
+        setFeedback({
+          type: "success",
+          message: res.message,
+        });
+
         clearFeedbackAfterDelay();
       } catch (err) {
         setFeedback({
           type: "error",
-          message: err instanceof Error ? err.message : "Session revocation failed",
+          message:
+            err instanceof Error ? err.message : "Session revocation failed",
         });
       }
     });
   };
+
+  const logisticsRolesChanged =
+    selectedLogisticsRoles.length !== savedLogisticsRoles.length ||
+    !selectedLogisticsRoles.every((role) => savedLogisticsRoles.includes(role));
 
   return (
     <div className="space-y-6">
       {/* Action Notification Alert */}
       {feedback && (
         <div
-          className={`rounded-xl p-4 text-xs font-semibold flex items-center justify-between border ${
+          className={`flex items-center justify-between rounded-xl border p-4 text-xs font-semibold ${
             feedback.type === "success"
-              ? "bg-emerald-50 text-emerald-800 border-emerald-200"
-              : "bg-rose-50 text-rose-800 border-rose-200"
+              ? "border-emerald-200 bg-emerald-50 text-emerald-800"
+              : "border-rose-200 bg-rose-50 text-rose-800"
           }`}
+          role="alert"
         >
           <span>{feedback.message}</span>
+
           <button
             type="button"
             onClick={() => setFeedback(null)}
+            aria-label="Dismiss notification"
             className="text-slate-400 hover:text-slate-700"
           >
             ✕
@@ -191,22 +345,29 @@ export default function SuperAdminUserControl({
         </div>
       )}
 
-      {/* Grid of Control Panels */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-        {/* Panel 1: Role Authority & Assignment */}
-        <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs space-y-4">
+      {/* Control Panels */}
+      <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
+        {/* Panel 1: Platform Authority Role */}
+        <div className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
           <div className="flex items-center gap-2 border-b border-slate-100 pb-3">
             <Shield className="h-4 w-4 text-purple-600" />
-            <h4 className="text-sm font-bold text-slate-900">Authority Role Delegation</h4>
+
+            <h4 className="text-sm font-bold text-slate-900">
+              Authority Role Delegation
+            </h4>
           </div>
 
           <p className="text-xs text-slate-500">
-            Assign the platform authority tier for this account. Backend guards enforce these permissions on every request.
+            Assign the platform authority tier for this account. Backend guards
+            enforce these permissions on every request.
           </p>
 
           <div className="space-y-3">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-medium text-slate-600">Current Role:</span>
+              <span className="text-xs font-medium text-slate-600">
+                Current Role:
+              </span>
+
               <StatusBadge status={user.role} />
             </div>
 
@@ -218,50 +379,148 @@ export default function SuperAdminUserControl({
                 className="flex-1 rounded-xl border border-slate-300 px-3 py-2 text-xs font-medium focus:border-purple-500 focus:outline-hidden disabled:opacity-50"
               >
                 <option value="customer">Customer (Level 1 - Buyer)</option>
+
                 <option value="vendor">Vendor (Level 2 - Merchant)</option>
-                <option value="product_manager">Product Manager (Level 3 - Catalog)</option>
+
+                <option value="product_manager">
+                  Product Manager (Level 3 - Catalog)
+                </option>
+
                 <option value="admin">Admin (Level 4 - Operations)</option>
-                <option value="super_admin">Super Admin (Level 5 - Platform Owner)</option>
+
+                <option value="super_admin">
+                  Super Admin (Level 5 - Platform Owner)
+                </option>
               </select>
 
               <button
                 type="button"
                 onClick={handleRoleChange}
                 disabled={isPending || selectedRole === user.role}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-purple-700 px-4 py-2 text-xs font-semibold text-white shadow-xs hover:bg-purple-800 disabled:opacity-50 transition"
+                className="inline-flex items-center gap-1.5 rounded-xl bg-purple-700 px-4 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-purple-800 disabled:opacity-50"
               >
                 <UserCheck className="h-3.5 w-3.5" />
+
                 {isPending ? "Applying..." : "Assign Role"}
               </button>
             </div>
           </div>
         </div>
 
-        {/* Panel 2: Account Status & Access Enforcement */}
-        <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs space-y-4">
+        {/* Panel 2: Logistics Operational Roles */}
+        <div className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
           <div className="flex items-center gap-2 border-b border-slate-100 pb-3">
-            <Ban className="h-4 w-4 text-rose-600" />
-            <h4 className="text-sm font-bold text-slate-900">Access Restriction & Suspension</h4>
+            <Truck className="h-4 w-4 text-orange-600" />
+
+            <h4 className="text-sm font-bold text-slate-900">
+              Logistics Operational Roles
+            </h4>
           </div>
 
           <p className="text-xs text-slate-500">
-            Enforce account suspensions and lockouts directly at the identity level. Revokes active tokens immediately.
+            Assign operational responsibilities independently of the user&apos;s
+            primary Spaazr platform role. A user can hold multiple Logistics
+            roles.
+          </p>
+
+          <div className="space-y-3">
+            {logisticsRoleOptions.map((item) => {
+              const checked = selectedLogisticsRoles.includes(item.value);
+
+              return (
+                <label
+                  key={item.value}
+                  className={`flex cursor-pointer items-start gap-3 rounded-xl border p-3 transition ${
+                    checked
+                      ? "border-orange-300 bg-orange-50/60"
+                      : "border-slate-200 hover:bg-slate-50"
+                  }`}
+                >
+                  <input
+                    type="checkbox"
+                    checked={checked}
+                    onChange={() => handleLogisticsRoleToggle(item.value)}
+                    disabled={isPending}
+                    className="mt-0.5 h-4 w-4 accent-orange-600"
+                  />
+
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-xs font-bold text-slate-800">
+                      {item.label}
+                    </span>
+
+                    <span className="mt-1 block text-[11px] leading-relaxed text-slate-500">
+                      {item.description}
+                    </span>
+                  </span>
+                </label>
+              );
+            })}
+          </div>
+
+          <div className="flex items-center justify-between border-t border-slate-100 pt-3">
+            <span className="text-xs text-slate-500">
+              {selectedLogisticsRoles.length} role
+              {selectedLogisticsRoles.length === 1 ? "" : "s"} selected
+            </span>
+
+            <button
+              type="button"
+              onClick={handleLogisticsRolesSave}
+              disabled={isPending || !logisticsRolesChanged}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-orange-600 px-4 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-orange-700 disabled:opacity-50"
+            >
+              <Save className="h-3.5 w-3.5" />
+
+              {isPending ? "Saving..." : "Save Logistics Roles"}
+            </button>
+          </div>
+
+          <div className="rounded-lg border border-amber-200 bg-amber-50 p-3">
+            <div className="flex items-start gap-2">
+              <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-700" />
+
+              <p className="text-[11px] leading-relaxed text-amber-800">
+                Saving changes revokes the user&apos active sessions. They must
+                sign in again. Assigning a driver role does not automatically
+                verify a driver or authorize access to shipments.
+              </p>
+            </div>
+          </div>
+        </div>
+
+        {/* Panel 3: Account Status & Access Enforcement */}
+        <div className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
+          <div className="flex items-center gap-2 border-b border-slate-100 pb-3">
+            <Ban className="h-4 w-4 text-rose-600" />
+
+            <h4 className="text-sm font-bold text-slate-900">
+              Access Restriction & Suspension
+            </h4>
+          </div>
+
+          <p className="text-xs text-slate-500">
+            Enforce account suspensions and lockouts directly at the identity
+            level.
           </p>
 
           <div className="space-y-3">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-medium text-slate-600">Access State:</span>
+              <span className="text-xs font-medium text-slate-600">
+                Access State:
+              </span>
+
               <div className="flex gap-1.5">
                 {user.banned ? (
-                  <span className="rounded-full bg-rose-50 px-2.5 py-0.5 text-[10px] font-bold text-rose-700 border border-rose-200">
+                  <span className="rounded-full border border-rose-200 bg-rose-50 px-2.5 py-0.5 text-[10px] font-bold text-rose-700">
                     Suspended (Banned)
                   </span>
                 ) : user.locked ? (
-                  <span className="rounded-full bg-amber-50 px-2.5 py-0.5 text-[10px] font-bold text-amber-700 border border-amber-200">
+                  <span className="rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-[10px] font-bold text-amber-700">
                     Locked
                   </span>
                 ) : (
-                  <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-[10px] font-bold text-emerald-700 border border-emerald-200">
+                  <span className="rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-[10px] font-bold text-emerald-700">
                     Active & Permitted
                   </span>
                 )}
@@ -274,13 +533,13 @@ export default function SuperAdminUserControl({
                   type="button"
                   onClick={() => handleToggleSuspension(false)}
                   disabled={isPending}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-700 transition disabled:opacity-50"
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-emerald-700 disabled:opacity-50"
                 >
                   <Unlock className="h-3.5 w-3.5" />
                   Reactivate Account
                 </button>
               ) : (
-                <div className="flex-1 flex gap-2">
+                <div className="flex flex-1 gap-2">
                   <input
                     type="text"
                     placeholder="Suspension reason (optional)"
@@ -288,11 +547,12 @@ export default function SuperAdminUserControl({
                     onChange={(e) => setSuspendReason(e.target.value)}
                     className="flex-1 rounded-xl border border-slate-300 px-3 py-1.5 text-xs focus:border-rose-500 focus:outline-hidden"
                   />
+
                   <button
                     type="button"
                     onClick={() => handleToggleSuspension(true)}
                     disabled={isPending}
-                    className="inline-flex items-center gap-1.5 rounded-xl bg-rose-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-rose-700 transition disabled:opacity-50 shrink-0"
+                    className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-rose-600 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-rose-700 disabled:opacity-50"
                   >
                     <Ban className="h-3.5 w-3.5" />
                     Suspend
@@ -305,7 +565,7 @@ export default function SuperAdminUserControl({
                   type="button"
                   onClick={() => handleToggleLock(false)}
                   disabled={isPending}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition disabled:opacity-50"
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 disabled:opacity-50"
                 >
                   <Unlock className="h-3.5 w-3.5" />
                   Unlock
@@ -315,7 +575,7 @@ export default function SuperAdminUserControl({
                   type="button"
                   onClick={() => handleToggleLock(true)}
                   disabled={isPending}
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition disabled:opacity-50"
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 disabled:opacity-50"
                 >
                   <Lock className="h-3.5 w-3.5" />
                   Lock
@@ -325,18 +585,22 @@ export default function SuperAdminUserControl({
           </div>
         </div>
 
-        {/* Panel 3: Account Verification & Flags */}
-        <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs space-y-4">
+        {/* Panel 4: Verification & Compliance Flags */}
+        <div className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
           <div className="flex items-center gap-2 border-b border-slate-100 pb-3">
             <CheckCircle2 className="h-4 w-4 text-emerald-600" />
-            <h4 className="text-sm font-bold text-slate-900">Verification & Compliance Flags</h4>
+
+            <h4 className="text-sm font-bold text-slate-900">
+              Verification & Compliance Flags
+            </h4>
           </div>
 
           <div className="space-y-4">
             <div>
-              <label className="block text-xs font-medium text-slate-600 mb-1.5">
+              <label className="mb-1.5 block text-xs font-medium text-slate-600">
                 Verification Status:
               </label>
+
               <div className="flex gap-2">
                 {(["verified", "pending", "unverified"] as const).map((st) => (
                   <button
@@ -346,8 +610,8 @@ export default function SuperAdminUserControl({
                     disabled={isPending}
                     className={`flex-1 rounded-xl border py-1.5 text-xs font-semibold capitalize transition ${
                       verificationStatus === st
-                        ? "bg-slate-900 text-white border-slate-900 shadow-xs"
-                        : "bg-white text-slate-600 border-slate-200 hover:bg-slate-50"
+                        ? "border-slate-900 bg-slate-900 text-white shadow-xs"
+                        : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
                     }`}
                   >
                     {st}
@@ -356,9 +620,12 @@ export default function SuperAdminUserControl({
               </div>
             </div>
 
-            <div className="border-t border-slate-100 pt-3 space-y-2">
+            <div className="space-y-2 border-t border-slate-100 pt-3">
               <div className="flex items-center justify-between">
-                <span className="text-xs font-medium text-slate-600">Security / Policy Flag:</span>
+                <span className="text-xs font-medium text-slate-600">
+                  Security / Policy Flag:
+                </span>
+
                 {user.flagged ? (
                   <span className="rounded-full bg-rose-100 px-2 py-0.5 text-[10px] font-bold text-rose-800">
                     Flagged for Review
@@ -373,15 +640,16 @@ export default function SuperAdminUserControl({
               {user.flagged ? (
                 <div className="space-y-2">
                   {user.flagReason && (
-                    <p className="text-xs text-rose-700 bg-rose-50 p-2.5 rounded-lg border border-rose-100">
+                    <p className="rounded-lg border border-rose-100 bg-rose-50 p-2.5 text-xs text-rose-700">
                       Reason: {user.flagReason}
                     </p>
                   )}
+
                   <button
                     type="button"
                     onClick={() => handleToggleFlag(false)}
                     disabled={isPending}
-                    className="inline-flex items-center gap-1 text-xs font-bold text-emerald-700 hover:underline"
+                    className="inline-flex items-center gap-1 text-xs font-bold text-emerald-700 hover:underline disabled:opacity-50"
                   >
                     Clear Account Flag
                   </button>
@@ -395,13 +663,15 @@ export default function SuperAdminUserControl({
                     onChange={(e) => setFlagReason(e.target.value)}
                     className="flex-1 rounded-xl border border-slate-300 px-3 py-1.5 text-xs focus:border-rose-500 focus:outline-hidden"
                   />
+
                   <button
                     type="button"
                     onClick={() => handleToggleFlag(true)}
                     disabled={isPending}
-                    className="inline-flex items-center gap-1 rounded-xl bg-slate-800 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-900 transition"
+                    className="inline-flex items-center gap-1 rounded-xl bg-slate-800 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-slate-900 disabled:opacity-50"
                   >
-                    <Flag className="h-3 w-3" /> Flag
+                    <Flag className="h-3 w-3" />
+                    Flag
                   </button>
                 </div>
               )}
@@ -409,20 +679,27 @@ export default function SuperAdminUserControl({
           </div>
         </div>
 
-        {/* Panel 4: Active Sessions & Immediate Revocation */}
-        <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs space-y-4">
+        {/* Panel 5: Active Sessions & Immediate Revocation */}
+        <div className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
           <div className="flex items-center gap-2 border-b border-slate-100 pb-3">
             <LogOut className="h-4 w-4 text-teal-600" />
-            <h4 className="text-sm font-bold text-slate-900">Session Security & Access Revocation</h4>
+
+            <h4 className="text-sm font-bold text-slate-900">
+              Session Security & Access Revocation
+            </h4>
           </div>
 
           <p className="text-xs text-slate-500">
-            View active browser and device sessions. When an account is suspected of compromise, revoke all sessions to force immediate sign-out.
+            View active browser and device sessions. When an account is
+            suspected of compromise, revoke all sessions to force sign-out.
           </p>
 
           <div className="space-y-3">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-medium text-slate-600">Active Live Sessions:</span>
+              <span className="text-xs font-medium text-slate-600">
+                Active Live Sessions:
+              </span>
+
               <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-bold text-slate-800">
                 <Clock className="h-3 w-3 text-slate-500" />
                 {activeSessionsCount} active
@@ -433,28 +710,33 @@ export default function SuperAdminUserControl({
               type="button"
               onClick={handleRevokeSessions}
               disabled={isPending || activeSessionsCount === 0}
-              className="w-full inline-flex items-center justify-center gap-2 rounded-xl border border-rose-300 bg-rose-50/70 px-4 py-2.5 text-xs font-bold text-rose-700 hover:bg-rose-100 transition disabled:opacity-50"
+              className="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-rose-300 bg-rose-50/70 px-4 py-2.5 text-xs font-bold text-rose-700 transition hover:bg-rose-100 disabled:opacity-50"
             >
               <LogOut className="h-3.5 w-3.5" />
+
               {isPending ? "Revoking..." : "Revoke All Active Sessions"}
             </button>
           </div>
         </div>
       </div>
 
-      {/* Edit Permitted Profile Information Form */}
-      <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs space-y-4">
+      {/* Edit Permitted Profile Information */}
+      <div className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
         <div className="flex items-center gap-2 border-b border-slate-100 pb-3">
           <Save className="h-4 w-4 text-shop-dark-green" />
-          <h4 className="text-sm font-bold text-slate-900">Edit Permitted Account Details</h4>
+
+          <h4 className="text-sm font-bold text-slate-900">
+            Edit Permitted Account Details
+          </h4>
         </div>
 
         <form onSubmit={handleUpdateProfile} className="space-y-4">
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
+              <label className="mb-1 block text-xs font-semibold text-slate-700">
                 First Name
               </label>
+
               <input
                 type="text"
                 value={firstName}
@@ -465,9 +747,10 @@ export default function SuperAdminUserControl({
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
+              <label className="mb-1 block text-xs font-semibold text-slate-700">
                 Last Name
               </label>
+
               <input
                 type="text"
                 value={lastName}
@@ -478,9 +761,10 @@ export default function SuperAdminUserControl({
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
+              <label className="mb-1 block text-xs font-semibold text-slate-700">
                 Username
               </label>
+
               <input
                 type="text"
                 value={username}
@@ -495,9 +779,10 @@ export default function SuperAdminUserControl({
             <button
               type="submit"
               disabled={isPending}
-              className="inline-flex items-center gap-2 rounded-xl bg-shop-dark-green px-5 py-2 text-xs font-bold text-white shadow-xs hover:bg-shop-light-green transition disabled:opacity-50"
+              className="inline-flex items-center gap-2 rounded-xl bg-shop-dark-green px-5 py-2 text-xs font-bold text-white shadow-xs transition hover:bg-shop-light-green disabled:opacity-50"
             >
               <Save className="h-3.5 w-3.5" />
+
               {isPending ? "Saving..." : "Save Profile Details"}
             </button>
           </div>
@@ -506,4 +791,3 @@ export default function SuperAdminUserControl({
     </div>
   );
 }
-

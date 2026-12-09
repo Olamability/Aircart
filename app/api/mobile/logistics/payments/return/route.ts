@@ -8,7 +8,11 @@ export const runtime = "nodejs";
 const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
-function getWebResultUrl(sessionId?: string, shipmentId?: string) {
+function getWebResultUrl(
+  sessionId?: string,
+  shipmentId?: string,
+  paymentId?: string,
+) {
   const baseUrl = process.env.NEXT_PUBLIC_BASE_URL;
 
   if (!baseUrl) {
@@ -27,7 +31,9 @@ function getWebResultUrl(sessionId?: string, shipmentId?: string) {
   if (shipmentId && UUID_PATTERN.test(shipmentId)) {
     url.searchParams.set("shipment_id", shipmentId);
   }
-
+  if (paymentId && UUID_PATTERN.test(paymentId)) {
+    url.searchParams.set("payment_id", paymentId);
+  }
   return url;
 }
 
@@ -78,7 +84,7 @@ export async function GET(request: NextRequest) {
 
     if (platform === "web") {
       return NextResponse.redirect(
-        getWebResultUrl(undefined, payment.shipment_id),
+        getWebResultUrl(undefined, payment.shipment_id, payment.id),
         303,
       );
     }
@@ -86,6 +92,7 @@ export async function GET(request: NextRequest) {
     // The app independently authenticates and retrieves payment status.
     const deepLink = new URL("spaazr://logistics/payment/success");
     deepLink.searchParams.set("shipment_id", payment.shipment_id);
+    deepLink.searchParams.set("payment_id", payment.id);
 
     return NextResponse.redirect(deepLink, 303);
   } catch (error) {

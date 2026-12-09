@@ -305,7 +305,10 @@ export async function POST(request: NextRequest) {
         permissions.logistics_shipments_manage,
       );
 
-      if (authorization.role !== "customer") {
+      if (
+        authorization.role !== "customer" &&
+        !authorization.allowed
+      ) {
         return NextResponse.json(
           {
             error:

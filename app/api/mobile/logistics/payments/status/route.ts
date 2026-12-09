@@ -165,8 +165,7 @@ export async function GET(request: NextRequest) {
       );
 
       if (
-        !authorization.allowed ||
-        authorization.role !== "customer" ||
+        (authorization.role !== "customer" && !authorization.allowed) ||
         shipment.customer_clerk_user_id !== userId
       ) {
         return NextResponse.json(

@@ -26,6 +26,36 @@ type PackageInput = {
   weight_kg: number;
 };
 
+type GeoapifyCoordinates = {
+  latitude: number;
+  longitude: number;
+};
+
+type GeoapifyGeocodeResult = {
+  lat?: number;
+  lon?: number;
+  country_code?: string;
+  state?: string;
+  city?: string;
+  town?: string;
+  village?: string;
+  municipality?: string;
+  rank?: {
+    confidence?: number;
+    confidence_city_level?: number;
+  };
+};
+
+class RouteProviderError extends Error {
+  status: number;
+
+  constructor(message: string, status = 502) {
+    super(message);
+    this.name = "RouteProviderError";
+    this.status = status;
+  }
+}
+
 const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -37,11 +67,7 @@ const DELIVERY_TYPES = [
 ] as const;
 
 function isObject(value: unknown): value is JsonObject {
-  return (
-    typeof value === "object" &&
-    value !== null &&
-    !Array.isArray(value)
-  );
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function cleanString(value: unknown): string {
@@ -50,6 +76,10 @@ function cleanString(value: unknown): string {
 
 function normalize(value: string): string {
   return value.trim().toLocaleLowerCase().replace(/\s+/g, " ");
+}
+
+function normalizeState(value: string): string {
+  return normalize(value).replace(/\s+state$/, "");
 }
 
 function parseLocation(value: unknown): LocationInput | null {
@@ -63,8 +93,7 @@ function parseLocation(value: unknown): LocationInput | null {
   const country = cleanString(value.country);
 
   if (
-    (locationType !== "pickup" &&
-      locationType !== "destination") ||
+    (locationType !== "pickup" && locationType !== "destination") ||
     !UUID_PATTERN.test(zoneId) ||
     address.length < 5 ||
     address.length > 250 ||
@@ -197,71 +226,206 @@ async function validateBusinessAccess(
   );
 }
 
+/**
+ * Resolve an address using Geoapify.
+ *
+ * Coordinates are resolved on the server. Client-supplied coordinates
+ * are never used for quote distance calculations.
+ */
+async function geocodeLocation(
+  location: LocationInput,
+  apiKey: string,
+): Promise<GeoapifyCoordinates> {
+  const params = new URLSearchParams({
+    text: formatRouteAddress(location),
+    filter: "countrycode:ng",
+    format: "json",
+    limit: "1",
+    apiKey,
+  });
+
+  const response = await fetch(
+    `https://api.geoapify.com/v1/geocode/search?${params.toString()}`,
+    {
+      method: "GET",
+      signal: AbortSignal.timeout(12000),
+      cache: "no-store",
+    },
+  );
+
+  if (!response.ok) {
+    console.error("Geoapify geocoding request failed:", response.status);
+
+    throw new RouteProviderError(
+      "Unable to verify the supplied delivery address. Please try again.",
+      response.status === 429 || response.status >= 500 ? 503 : 502,
+    );
+  }
+
+  const result: unknown = await response.json();
+
+  if (!isObject(result) || !Array.isArray(result.results)) {
+    throw new RouteProviderError(
+      "The address verification service returned an invalid response.",
+    );
+  }
+
+  const firstResult = result.results[0];
+
+  if (!isObject(firstResult)) {
+    throw new RouteProviderError(
+      "The supplied delivery address could not be located.",
+      422,
+    );
+  }
+
+  const geocoded = firstResult as GeoapifyGeocodeResult;
+
+  if (
+    typeof geocoded.lat !== "number" ||
+    !Number.isFinite(geocoded.lat) ||
+    geocoded.lat < -90 ||
+    geocoded.lat > 90 ||
+    typeof geocoded.lon !== "number" ||
+    !Number.isFinite(geocoded.lon) ||
+    geocoded.lon < -180 ||
+    geocoded.lon > 180
+  ) {
+    throw new RouteProviderError(
+      "The supplied address returned invalid coordinates.",
+      422,
+    );
+  }
+
+  if (geocoded.country_code?.toLowerCase() !== "ng") {
+    throw new RouteProviderError(
+      "The delivery address could not be verified as being in Nigeria.",
+      422,
+    );
+  }
+
+  if (
+    !geocoded.state ||
+    normalizeState(geocoded.state) !== normalizeState(location.state)
+  ) {
+    throw new RouteProviderError(
+      "The delivery address could not be verified in the selected state. Please check the address and state.",
+      422,
+    );
+  }
+
+  const resolvedCity =
+    geocoded.city || geocoded.town || geocoded.village || geocoded.municipality;
+
+  if (resolvedCity && normalize(resolvedCity) !== normalize(location.city)) {
+    throw new RouteProviderError(
+      "The delivery address could not be verified in the selected city. Please check the address and city.",
+      422,
+    );
+  }
+
+  const confidence = geocoded.rank?.confidence;
+
+  if (typeof confidence === "number" && confidence < 0.5) {
+    throw new RouteProviderError(
+      "The delivery address is too ambiguous to calculate a reliable route. Please provide a more precise address.",
+      422,
+    );
+  }
+
+  return {
+    latitude: geocoded.lat,
+    longitude: geocoded.lon,
+  };
+}
+
+/**
+ * Calculate the actual driving distance between two verified addresses.
+ */
 async function calculateDrivingDistanceMeters(
   origin: LocationInput,
   destination: LocationInput,
 ): Promise<number> {
-  const apiKey = process.env.GOOGLE_MAPS_API_KEY;
+  const provider = process.env.LOGISTICS_ROUTING_PROVIDER;
+  const apiKey = process.env.GEOAPIFY_API_KEY;
 
-  if (!apiKey) {
-    throw new Error("Google Maps Routes API is not configured.");
+  if (provider !== "geoapify") {
+    throw new RouteProviderError(
+      "The configured logistics routing provider is unavailable.",
+      503,
+    );
   }
 
+  if (!apiKey) {
+    throw new RouteProviderError(
+      "The Geoapify routing API is not configured.",
+      503,
+    );
+  }
+
+  const [originCoordinates, destinationCoordinates] = await Promise.all([
+    geocodeLocation(origin, apiKey),
+    geocodeLocation(destination, apiKey),
+  ]);
+
+  const params = new URLSearchParams({
+    waypoints: [
+      `${originCoordinates.latitude},${originCoordinates.longitude}`,
+      `${destinationCoordinates.latitude},${destinationCoordinates.longitude}`,
+    ].join("|"),
+    mode: "drive",
+    units: "metric",
+    apiKey,
+  });
+
   const response = await fetch(
-    "https://routes.googleapis.com/directions/v2:computeRoutes",
+    `https://api.geoapify.com/v1/routing?${params.toString()}`,
     {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "X-Goog-Api-Key": apiKey,
-        "X-Goog-FieldMask": "routes.distanceMeters",
-      },
-      body: JSON.stringify({
-        origin: {
-          address: formatRouteAddress(origin),
-        },
-        destination: {
-          address: formatRouteAddress(destination),
-        },
-        travelMode: "DRIVE",
-        routingPreference: "TRAFFIC_UNAWARE",
-        computeAlternativeRoutes: false,
-      }),
+      method: "GET",
       signal: AbortSignal.timeout(15000),
       cache: "no-store",
     },
   );
 
   if (!response.ok) {
-    const providerError = await response.text();
+    console.error("Geoapify routing request failed:", response.status);
 
-    console.error(
-      "Google Routes API request failed:",
-      response.status,
-      providerError.slice(0, 1000),
+    throw new RouteProviderError(
+      "Unable to calculate the delivery route. Please try again.",
+      response.status === 429 || response.status >= 500 ? 503 : 502,
     );
-
-    throw new Error("Unable to calculate the delivery route.");
   }
 
   const result: unknown = await response.json();
 
-  if (!isObject(result) || !Array.isArray(result.routes)) {
-    throw new Error("Google Routes API returned an invalid response.");
+  if (!isObject(result) || !Array.isArray(result.features)) {
+    throw new RouteProviderError(
+      "The routing service returned an invalid response.",
+    );
   }
 
-  const firstRoute = result.routes[0];
+  const firstFeature = result.features[0];
+
+  if (!isObject(firstFeature) || !isObject(firstFeature.properties)) {
+    throw new RouteProviderError(
+      "No valid driving route was found between these addresses.",
+      422,
+    );
+  }
+
+  const distanceMeters = firstFeature.properties.distance;
 
   if (
-    !isObject(firstRoute) ||
-    typeof firstRoute.distanceMeters !== "number" ||
-    !Number.isFinite(firstRoute.distanceMeters) ||
-    firstRoute.distanceMeters <= 0
+    typeof distanceMeters !== "number" ||
+    !Number.isFinite(distanceMeters) ||
+    distanceMeters <= 0
   ) {
-    throw new Error("No valid driving route was found.");
+    throw new RouteProviderError(
+      "The calculated driving route has an invalid distance.",
+    );
   }
 
-  return firstRoute.distanceMeters;
+  return distanceMeters;
 }
 
 export async function OPTIONS(request: NextRequest) {
@@ -319,10 +483,7 @@ export async function POST(request: NextRequest) {
         permissions.logistics_shipments_manage,
       );
 
-      if (
-        authorization.role !== "customer" &&
-        !authorization.allowed
-      ) {
+      if (authorization.role !== "customer" && !authorization.allowed) {
         return NextResponse.json(
           {
             error:
@@ -348,13 +509,10 @@ export async function POST(request: NextRequest) {
         );
       }
 
-      if (
-        !(await validateBusinessAccess(userId, suppliedBusinessId))
-      ) {
+      if (!(await validateBusinessAccess(userId, suppliedBusinessId))) {
         return NextResponse.json(
           {
-            error:
-              "An active business owner or admin membership is required.",
+            error: "An active business owner or admin membership is required.",
           },
           { status: 403, headers },
         );
@@ -367,9 +525,7 @@ export async function POST(request: NextRequest) {
 
     if (
       typeof deliveryType !== "string" ||
-      !DELIVERY_TYPES.includes(
-        deliveryType as (typeof DELIVERY_TYPES)[number],
-      )
+      !DELIVERY_TYPES.includes(deliveryType as (typeof DELIVERY_TYPES)[number])
     ) {
       return NextResponse.json(
         { error: "Select a valid delivery type." },
@@ -382,8 +538,7 @@ export async function POST(request: NextRequest) {
     if (!Array.isArray(rawLocations) || rawLocations.length !== 2) {
       return NextResponse.json(
         {
-          error:
-            "A pickup location and a destination location are required.",
+          error: "A pickup location and a destination location are required.",
         },
         { status: 400, headers },
       );
@@ -394,8 +549,7 @@ export async function POST(request: NextRequest) {
     if (parsedLocations.some((location) => location === null)) {
       return NextResponse.json(
         {
-          error:
-            "Both locations require valid addresses and zone IDs.",
+          error: "Both locations require valid addresses and zone IDs.",
         },
         { status: 400, headers },
       );
@@ -433,10 +587,7 @@ export async function POST(request: NextRequest) {
 
     const parsedPackages = parsePackages(body.packages);
 
-    if (
-      !parsedPackages.packages ||
-      parsedPackages.totalWeight === undefined
-    ) {
+    if (!parsedPackages.packages || parsedPackages.totalWeight === undefined) {
       return NextResponse.json(
         { error: parsedPackages.error ?? "Invalid package details." },
         { status: 400, headers },
@@ -477,7 +628,7 @@ export async function POST(request: NextRequest) {
     ): boolean {
       return (
         normalize(location.country) === normalize(zone.country) &&
-        normalize(location.state) === normalize(zone.state) &&
+        normalizeState(location.state) === normalizeState(zone.state) &&
         (zone.city === null ||
           normalize(location.city) === normalize(zone.city))
       );
@@ -537,13 +688,10 @@ export async function POST(request: NextRequest) {
         );
       }
 
-      if (
-        message.includes("Active business owner or admin membership")
-      ) {
+      if (message.includes("Active business owner or admin membership")) {
         return NextResponse.json(
           {
-            error:
-              "An active business owner or admin membership is required.",
+            error: "An active business owner or admin membership is required.",
           },
           { status: 403, headers },
         );
@@ -562,9 +710,7 @@ export async function POST(request: NextRequest) {
           distance_meters: distanceMeters,
           distance_km: Number(distanceKm.toFixed(2)),
         },
-        estimated_weight_kg: Number(
-          parsedPackages.totalWeight.toFixed(2),
-        ),
+        estimated_weight_kg: Number(parsedPackages.totalWeight.toFixed(2)),
       },
       { status: 201, headers },
     );
@@ -578,6 +724,13 @@ export async function POST(request: NextRequest) {
       return NextResponse.json(
         { error: "Route calculation timed out. Please try again." },
         { status: 504, headers },
+      );
+    }
+
+    if (error instanceof RouteProviderError) {
+      return NextResponse.json(
+        { error: error.message },
+        { status: error.status, headers },
       );
     }
 

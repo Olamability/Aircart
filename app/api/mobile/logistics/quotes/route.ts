@@ -273,13 +273,34 @@ async function geocodeLocation(
   const firstResult = result.results[0];
 
   if (!isObject(firstResult)) {
+    console.warn("Geoapify returned no geocoding result:", {
+      locationType: location.location_type,
+      resultCount: result.results.length,
+    });
+
     throw new RouteProviderError(
-      "The supplied delivery address could not be located.",
+      "The supplied delivery address could not be located. Please provide a more detailed address.",
       422,
     );
   }
 
   const geocoded = firstResult as GeoapifyGeocodeResult;
+
+  // Safe diagnostics: do not log the submitted address, API key,
+  // customer information, or precise coordinates.
+  console.info("Geoapify match diagnostics:", {
+    locationType: location.location_type,
+    confidence: geocoded.rank?.confidence ?? null,
+    confidenceCityLevel: geocoded.rank?.confidence_city_level ?? null,
+    countryCode: geocoded.country_code ?? null,
+    statePresent: Boolean(geocoded.state),
+    cityPresent: Boolean(
+      geocoded.city ||
+      geocoded.town ||
+      geocoded.village ||
+      geocoded.municipality,
+    ),
+  });
 
   if (
     typeof geocoded.lat !== "number" ||
@@ -327,6 +348,12 @@ async function geocodeLocation(
   const confidence = geocoded.rank?.confidence;
 
   if (typeof confidence === "number" && confidence < 0.5) {
+    console.warn("Geoapify address rejected due to low confidence:", {
+      locationType: location.location_type,
+      confidence,
+      confidenceCityLevel: geocoded.rank?.confidence_city_level ?? null,
+    });
+
     throw new RouteProviderError(
       "The delivery address is too ambiguous to calculate a reliable route. Please provide a more precise address.",
       422,

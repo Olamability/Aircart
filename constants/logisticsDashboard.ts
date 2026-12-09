@@ -6,6 +6,16 @@ export const logisticsAdminNavigation = [
     href: "/logistics-admin",
   },
   {
+    title: "Drivers",
+    href: "/logistics-admin/drivers",
+    permission: permissions.logistics_drivers_manage,
+  },
+  {
+    title: "Vehicles",
+    href: "/logistics-admin/vehicles",
+    permission: permissions.logistics_vehicles_view,
+  },
+  {
     title: "Dispatch & Assignments",
     href: "/logistics-admin/dispatch",
     permission: permissions.logistics_dispatch_view,

@@ -7,6 +7,13 @@ import { permissions } from "@/lib/permissions";
 
 const workspaceSections = [
   {
+    title: "Drivers",
+    description:
+      "Onboard existing Spaazr accounts and monitor driver profile readiness.",
+    href: "/logistics-admin/drivers",
+    permission: permissions.logistics_drivers_manage,
+  },
+  {
     title: "Dispatch & Assignments",
     description:
       "Monitor dispatch operations, inspect assignment history, and coordinate driver and vehicle allocation.",
@@ -52,8 +59,8 @@ export default async function LogisticsAdminPage() {
           Logistics Dashboard
         </h1>
         <p className="mt-2 max-w-2xl text-sm leading-6 text-slate-500">
-          Manage Spaazr delivery operations, coverage, dispatch assignments, and
-          pricing from one workspace.
+          Manage Spaazr delivery operations, drivers, coverage, dispatch
+          assignments, and pricing from one workspace.
         </p>
       </div>
 

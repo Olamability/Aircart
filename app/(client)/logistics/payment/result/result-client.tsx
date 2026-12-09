@@ -23,6 +23,7 @@ interface PaymentStatusResponse {
     paymentStatus: string;
   };
   payment: {
+    id: string;
     reference: string;
     amount: string | number;
     currency: string;
@@ -32,7 +33,7 @@ interface PaymentStatusResponse {
     failedAt: string | null;
     refundedAt: string | null;
     createdAt: string;
-  } | null;
+  };
 }
 
 type ViewState =
@@ -46,6 +47,9 @@ type ViewState =
   | "signed_out";
 
 const TERMINAL_STATUSES = new Set(["paid", "failed", "cancelled", "refunded"]);
+
+const UUID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 function formatAmount(amount: string | number, currency: string): string {
   const value = Number(amount);
@@ -70,30 +74,39 @@ function delay(milliseconds: number) {
 
 export default function LogisticsPaymentResultClient({
   shipmentId,
+  paymentId,
 }: {
   shipmentId: string;
+  paymentId: string;
 }) {
   const { getToken, isLoaded, isSignedIn } = useAuth();
+
+  const validShipmentId = UUID_PATTERN.test(shipmentId);
+  const validPaymentId = UUID_PATTERN.test(paymentId);
+  const validReferences = validShipmentId && validPaymentId;
 
   const [viewState, setViewState] = useState<ViewState>("loading");
   const [payment, setPayment] = useState<PaymentStatusResponse | null>(null);
   const [errorMessage, setErrorMessage] = useState("");
   const [retryKey, setRetryKey] = useState(0);
   const [checking, setChecking] = useState(true);
+
   const displayedViewState: ViewState = !isLoaded
     ? "loading"
     : !isSignedIn
       ? "signed_out"
-      : !shipmentId
+      : !validReferences
         ? "error"
         : viewState;
 
-  const displayedErrorMessage = !shipmentId
+  const displayedErrorMessage = !validShipmentId
     ? "The payment return did not contain a valid shipment reference."
-    : errorMessage;
+    : !validPaymentId
+      ? "The payment return did not contain a valid payment reference."
+      : errorMessage;
 
   useEffect(() => {
-    if (!isLoaded || !isSignedIn || !shipmentId) return;
+    if (!isLoaded || !isSignedIn || !validReferences) return;
 
     let active = true;
     const controller = new AbortController();
@@ -116,8 +129,13 @@ export default function LogisticsPaymentResultClient({
         for (let attempt = 0; attempt < 16; attempt += 1) {
           if (!active) return;
 
+          const query = new URLSearchParams({
+            shipment_id: shipmentId,
+            payment_id: paymentId,
+          });
+
           const response = await fetch(
-            `/api/mobile/logistics/payments/status?shipment_id=${encodeURIComponent(shipmentId)}`,
+            `/api/mobile/logistics/payments/status?${query.toString()}`,
             {
               method: "GET",
               headers: {
@@ -140,7 +158,7 @@ export default function LogisticsPaymentResultClient({
 
             if (response.status === 403 || response.status === 404) {
               throw new Error(
-                "You are not authorized to view this shipment payment, or the shipment could not be found.",
+                "You are not authorized to view this shipment payment, or the shipment/payment could not be found.",
               );
             }
 
@@ -154,9 +172,13 @@ export default function LogisticsPaymentResultClient({
           if (
             !data.shipment ||
             data.shipment.id !== shipmentId ||
-            typeof data.paid !== "boolean"
+            typeof data.paid !== "boolean" ||
+            !data.payment ||
+            data.payment.id !== paymentId
           ) {
-            throw new Error("The server returned an invalid payment response.");
+            throw new Error(
+              "The server returned an invalid shipment or payment response.",
+            );
           }
 
           if (!active) return;
@@ -198,7 +220,15 @@ export default function LogisticsPaymentResultClient({
       active = false;
       controller.abort();
     };
-  }, [getToken, isLoaded, isSignedIn, shipmentId, retryKey]);
+  }, [
+    getToken,
+    isLoaded,
+    isSignedIn,
+    shipmentId,
+    paymentId,
+    validReferences,
+    retryKey,
+  ]);
 
   const isPending = displayedViewState === "pending";
   const isPaid = displayedViewState === "paid";
@@ -242,12 +272,12 @@ export default function LogisticsPaymentResultClient({
       "The payment record indicates that this payment has been refunded.";
     icon = <RotateCcw className="h-11 w-11" />;
     iconStyle = "bg-slate-100 text-slate-700";
-  } else if (viewState === "error") {
+  } else if (displayedViewState === "error") {
     title = "Unable to verify payment";
     description = displayedErrorMessage;
     icon = <AlertCircle className="h-11 w-11" />;
     iconStyle = "bg-red-100 text-red-700";
-  } else if (viewState === "signed_out") {
+  } else if (displayedViewState === "signed_out") {
     title = "Sign in to view payment status";
     description =
       "Your payment return has been received. Sign in to the Spaazr account associated with this shipment to view its verified payment status.";
@@ -281,28 +311,19 @@ export default function LogisticsPaymentResultClient({
               </span>
             </div>
 
-            {payment.payment && (
-              <>
-                <div className="flex items-center justify-between gap-4">
-                  <span className="text-sm text-slate-500">
-                    Payment reference
-                  </span>
-                  <span className="break-all text-right text-sm font-semibold text-slate-900">
-                    {payment.payment.reference}
-                  </span>
-                </div>
+            <div className="flex items-center justify-between gap-4">
+              <span className="text-sm text-slate-500">Payment reference</span>
+              <span className="break-all text-right text-sm font-semibold text-slate-900">
+                {payment.payment.reference}
+              </span>
+            </div>
 
-                <div className="flex items-center justify-between gap-4">
-                  <span className="text-sm text-slate-500">Amount</span>
-                  <span className="text-sm font-bold text-slate-900">
-                    {formatAmount(
-                      payment.payment.amount,
-                      payment.payment.currency,
-                    )}
-                  </span>
-                </div>
-              </>
-            )}
+            <div className="flex items-center justify-between gap-4">
+              <span className="text-sm text-slate-500">Amount</span>
+              <span className="text-sm font-bold text-slate-900">
+                {formatAmount(payment.payment.amount, payment.payment.currency)}
+              </span>
+            </div>
 
             <div className="flex items-center justify-between gap-4">
               <span className="text-sm text-slate-500">Payment status</span>
@@ -321,7 +342,7 @@ export default function LogisticsPaymentResultClient({
         )}
 
         <div className="mt-8 flex flex-col justify-center gap-3 sm:flex-row">
-          {(isPending || viewState === "error") && (
+          {(isPending || displayedViewState === "error") && (
             <button
               type="button"
               onClick={() => setRetryKey((value) => value + 1)}
@@ -346,7 +367,7 @@ export default function LogisticsPaymentResultClient({
           </Link>
         </div>
 
-        {viewState === "signed_out" && (
+        {displayedViewState === "signed_out" && (
           <p className="mt-5 text-xs text-slate-500">
             After signing in, reopen this payment result page to check the
             latest status.

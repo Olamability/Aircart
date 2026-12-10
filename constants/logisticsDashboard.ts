@@ -11,6 +11,11 @@ export const logisticsAdminNavigation = [
     permission: permissions.logistics_drivers_manage,
   },
   {
+    title: "Driver Service Zones",
+    href: "/logistics-admin/driver-zones",
+    permission: permissions.logistics_drivers_manage,
+  },
+  {
     title: "Vehicles",
     href: "/logistics-admin/vehicles",
     permission: permissions.logistics_vehicles_view,

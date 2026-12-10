@@ -42,13 +42,36 @@ interface Candidate {
 interface DriversResponse {
   drivers?: Driver[];
   eligible_users?: Candidate[];
+  error?: string;
+}
+
+interface WorkflowPermissions {
   can_manage?: boolean;
+  can_verify?: boolean;
   error?: string;
 }
 
 interface Notice {
   type: "success" | "error";
   message: string;
+}
+
+type DriverAction =
+  | "start_review"
+  | "approve_verification"
+  | "reject_verification"
+  | "activate_employment"
+  | "suspend_employment"
+  | "terminate_employment"
+  | "set_available"
+  | "set_unavailable";
+
+interface ActionDefinition {
+  action: DriverAction;
+  title: string;
+  description: string;
+  requiresReason: boolean;
+  reasonLabel?: string;
 }
 
 const initialForm = {
@@ -75,7 +98,9 @@ function StatusBadge({ value }: { value: string }) {
           normalized === "suspended" ||
           normalized === "terminated"
         ? "bg-red-50 text-red-700 ring-red-200"
-        : "bg-amber-50 text-amber-700 ring-amber-200";
+        : normalized === "busy"
+          ? "bg-blue-50 text-blue-700 ring-blue-200"
+          : "bg-amber-50 text-amber-700 ring-amber-200";
 
   return (
     <span
@@ -91,15 +116,27 @@ export default function DriversManager() {
 
   const [drivers, setDrivers] = useState<Driver[]>([]);
   const [candidates, setCandidates] = useState<Candidate[]>([]);
+  const [canManage, setCanManage] = useState(false);
+  const [canVerify, setCanVerify] = useState(false);
+
   const [search, setSearch] = useState("");
   const [selectedCandidate, setSelectedCandidate] = useState<Candidate | null>(
     null,
   );
   const [form, setForm] = useState(initialForm);
+
   const [loading, setLoading] = useState(true);
   const [searching, setSearching] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [actionSaving, setActionSaving] = useState(false);
+
   const [showForm, setShowForm] = useState(false);
+  const [pendingAction, setPendingAction] = useState<{
+    driver: Driver;
+    definition: ActionDefinition;
+  } | null>(null);
+  const [actionReason, setActionReason] = useState("");
+
   const [notice, setNotice] = useState<Notice | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
 
@@ -118,21 +155,44 @@ export default function DriversManager() {
         throw new Error("Your session has expired. Please sign in again.");
       }
 
-      const response = await fetch("/api/logistics/drivers", {
-        method: "GET",
-        headers: {
-          Authorization: `Bearer ${token}`,
-        },
-        cache: "no-store",
-      });
+      const headers = {
+        Authorization: `Bearer ${token}`,
+      };
 
-      const result = (await response.json()) as DriversResponse;
+      const [driversResponse, permissionsResponse] = await Promise.all([
+        fetch("/api/logistics/drivers", {
+          method: "GET",
+          headers,
+          cache: "no-store",
+        }),
+        fetch("/api/logistics/drivers/status", {
+          method: "GET",
+          headers,
+          cache: "no-store",
+        }),
+      ]);
 
-      if (!response.ok) {
-        throw new Error(result.error || "Unable to load driver profiles.");
+      const [driversResult, permissionsResult] = await Promise.all([
+        driversResponse.json() as Promise<DriversResponse>,
+        permissionsResponse.json() as Promise<WorkflowPermissions>,
+      ]);
+
+      if (!driversResponse.ok) {
+        throw new Error(
+          driversResult.error || "Unable to load driver profiles.",
+        );
       }
 
-      setDrivers(result.drivers ?? []);
+      if (!permissionsResponse.ok) {
+        throw new Error(
+          permissionsResult.error ||
+            "Unable to retrieve driver workflow permissions.",
+        );
+      }
+
+      setDrivers(driversResult.drivers ?? []);
+      setCanManage(permissionsResult.can_manage === true);
+      setCanVerify(permissionsResult.can_verify === true);
     } catch (error) {
       setNotice({
         type: "error",
@@ -157,7 +217,7 @@ export default function DriversManager() {
   useEffect(() => {
     const query = search.trim();
 
-    if (query.length < 2) {
+    if (!canManage || query.length < 2) {
       return;
     }
 
@@ -215,7 +275,7 @@ export default function DriversManager() {
       cancelled = true;
       window.clearTimeout(timeout);
     };
-  }, [getToken, search]);
+  }, [canManage, getToken, search]);
 
   const statistics = useMemo(
     () => ({
@@ -254,7 +314,7 @@ export default function DriversManager() {
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
 
-    if (!selectedCandidate) return;
+    if (!selectedCandidate || !canManage) return;
 
     setSaving(true);
     setNotice(null);
@@ -315,6 +375,203 @@ export default function DriversManager() {
     }
   }
 
+  function openAction(driver: Driver, definition: ActionDefinition) {
+    setPendingAction({ driver, definition });
+    setActionReason("");
+    setNotice(null);
+  }
+
+  function closeAction() {
+    if (actionSaving) return;
+
+    setPendingAction(null);
+    setActionReason("");
+  }
+
+  async function submitAction(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+
+    if (!pendingAction) return;
+
+    const { driver, definition } = pendingAction;
+    const reason = actionReason.trim();
+
+    if (definition.requiresReason && reason.length < 10) {
+      setNotice({
+        type: "error",
+        message: "Please provide a reason of at least 10 characters.",
+      });
+      return;
+    }
+
+    setActionSaving(true);
+    setNotice(null);
+
+    try {
+      const token = await getToken();
+
+      if (!token) {
+        throw new Error("Your session has expired. Please sign in again.");
+      }
+
+      const response = await fetch("/api/logistics/drivers/status", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          driver_id: driver.id,
+          action: definition.action,
+          reason: reason || null,
+        }),
+      });
+
+      const result = (await response.json()) as {
+        success?: boolean;
+        message?: string;
+        error?: string;
+      };
+
+      if (!response.ok) {
+        throw new Error(result.error || "Unable to update driver status.");
+      }
+
+      setPendingAction(null);
+      setActionReason("");
+
+      setNotice({
+        type: "success",
+        message: result.message || "Driver status updated successfully.",
+      });
+
+      setRefreshKey((current) => current + 1);
+    } catch (error) {
+      setNotice({
+        type: "error",
+        message:
+          error instanceof Error
+            ? error.message
+            : "Unable to update driver status.",
+      });
+    } finally {
+      setActionSaving(false);
+    }
+  }
+
+  function getDriverActions(driver: Driver): ActionDefinition[] {
+    const actions: ActionDefinition[] = [];
+
+    if (canVerify) {
+      if (driver.verification_status === "pending") {
+        actions.push({
+          action: "start_review",
+          title: "Start verification review",
+          description:
+            "Move this driver into verification review. This does not approve or activate the driver.",
+          requiresReason: false,
+        });
+      }
+
+      if (driver.verification_status === "in_review") {
+        actions.push(
+          {
+            action: "approve_verification",
+            title: "Approve verification",
+            description:
+              "Confirm that the driver's verification checks have been completed successfully.",
+            requiresReason: false,
+          },
+          {
+            action: "reject_verification",
+            title: "Reject verification",
+            description:
+              "Reject this driver's verification. The driver will remain unavailable for dispatch.",
+            requiresReason: true,
+            reasonLabel: "Rejection reason",
+          },
+        );
+      }
+    }
+
+    if (canManage) {
+      if (
+        driver.verification_status === "verified" &&
+        ["pending", "suspended"].includes(driver.employment_status)
+      ) {
+        actions.push({
+          action: "activate_employment",
+          title:
+            driver.employment_status === "suspended"
+              ? "Reactivate employment"
+              : "Activate employment",
+          description:
+            "Approve this driver's employment. Availability will remain unavailable until explicitly enabled.",
+          requiresReason: false,
+        });
+      }
+
+      if (driver.employment_status === "active") {
+        actions.push(
+          {
+            action: "suspend_employment",
+            title: "Suspend employment",
+            description:
+              "Suspend this driver's employment and immediately make the driver unavailable.",
+            requiresReason: true,
+            reasonLabel: "Suspension reason",
+          },
+          {
+            action: "terminate_employment",
+            title: "Terminate employment",
+            description:
+              "Terminate this driver's employment permanently. This also makes the driver unavailable.",
+            requiresReason: true,
+            reasonLabel: "Termination reason",
+          },
+        );
+      }
+
+      if (driver.employment_status === "suspended") {
+        actions.push({
+          action: "terminate_employment",
+          title: "Terminate employment",
+          description:
+            "Terminate this driver's suspended employment permanently.",
+          requiresReason: true,
+          reasonLabel: "Termination reason",
+        });
+      }
+
+      const eligible =
+        driver.verification_status === "verified" &&
+        driver.employment_status === "active";
+
+      if (eligible && driver.availability_status === "available") {
+        actions.push({
+          action: "set_unavailable",
+          title: "Make unavailable",
+          description:
+            "Prevent this driver from receiving new dispatch assignments.",
+          requiresReason: false,
+        });
+      } else if (
+        eligible &&
+        ["unavailable", "offline"].includes(driver.availability_status)
+      ) {
+        actions.push({
+          action: "set_available",
+          title: "Make available",
+          description:
+            "Allow this verified, actively employed driver to be considered for dispatch assignments.",
+          requiresReason: false,
+        });
+      }
+    }
+
+    return actions;
+  }
+
   if (!isLoaded) {
     return (
       <div className="flex min-h-60 items-center justify-center">
@@ -342,8 +599,8 @@ export default function DriversManager() {
             Driver Management
           </h1>
           <p className="mt-2 max-w-2xl text-sm leading-6 text-slate-500">
-            Onboard existing Spaazr accounts and monitor driver profile
-            readiness.
+            Review driver verification, approve employment and manage
+            operational availability.
           </p>
         </div>
 
@@ -425,101 +682,104 @@ export default function DriversManager() {
         </div>
       </section>
 
-      <section className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-6">
-        <div className="flex items-start gap-3">
-          <div className="rounded-xl bg-orange-50 p-2.5 text-shop-orange">
-            <UserPlus className="h-5 w-5" />
-          </div>
-          <div>
-            <h2 className="font-semibold text-slate-900">
-              Onboard an existing Spaazr account
-            </h2>
-            <p className="mt-1 text-sm leading-6 text-slate-500">
-              Search by name, email address, or phone number. Only existing
-              Spaazr accounts can be onboarded as drivers.
-            </p>
-          </div>
-        </div>
-
-        <div className="relative mt-5">
-          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-          <Input
-            value={search}
-            onChange={(event) => {
-              const value = event.target.value;
-              setSearch(value);
-
-              if (value.trim().length < 2) {
-                setCandidates([]);
-                setSearching(false);
-              }
-            }}
-            placeholder="Search Spaazr accounts..."
-            className="pl-10"
-            maxLength={100}
-          />
-          {searching && (
-            <LoaderCircle className="absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 animate-spin text-slate-400" />
-          )}
-        </div>
-
-        {search.trim().length < 2 ? (
-          <p className="mt-3 text-xs text-slate-400">
-            Enter at least two characters to search.
-          </p>
-        ) : (
-          <div className="mt-4 space-y-2">
-            {searching ? (
-              <p className="py-4 text-center text-sm text-slate-500">
-                Searching Spaazr accounts...
+      {canManage && (
+        <section className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-6">
+          <div className="flex items-start gap-3">
+            <div className="rounded-xl bg-orange-50 p-2.5 text-shop-orange">
+              <UserPlus className="h-5 w-5" />
+            </div>
+            <div>
+              <h2 className="font-semibold text-slate-900">
+                Onboard an existing Spaazr account
+              </h2>
+              <p className="mt-1 text-sm leading-6 text-slate-500">
+                Search by name, email address, or phone number. Only existing
+                Spaazr accounts can be onboarded as drivers.
               </p>
-            ) : candidates.length > 0 ? (
-              candidates.map((candidate) => (
-                <div
-                  key={candidate.id}
-                  className="flex flex-col justify-between gap-3 rounded-xl border border-slate-200 p-4 sm:flex-row sm:items-center"
-                >
-                  <div className="min-w-0">
-                    <p className="font-semibold text-slate-900">
-                      {[candidate.first_name, candidate.last_name]
-                        .filter(Boolean)
-                        .join(" ") || "Spaazr user"}
-                    </p>
-                    <p className="mt-1 break-all text-sm text-slate-500">
-                      {candidate.email ||
-                        candidate.phone ||
-                        "No contact details"}
-                    </p>
-                    <p className="mt-1 text-xs text-slate-400">
-                      Account role: {formatStatus(candidate.platform_role)}
-                    </p>
-                  </div>
+            </div>
+          </div>
 
-                  <Button
-                    type="button"
-                    size="sm"
-                    onClick={() => selectCandidate(candidate)}
-                    className="shrink-0 gap-2 bg-shop-dark-green hover:bg-shop-light-green"
-                  >
-                    <UserPlus className="h-4 w-4" />
-                    Onboard
-                  </Button>
-                </div>
-              ))
-            ) : (
-              <p className="rounded-xl border border-dashed border-slate-200 px-4 py-6 text-center text-sm text-slate-500">
-                No eligible accounts found for this search.
-              </p>
+          <div className="relative mt-5">
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+            <Input
+              value={search}
+              onChange={(event) => {
+                const value = event.target.value;
+                setSearch(value);
+
+                if (value.trim().length < 2) {
+                  setCandidates([]);
+                  setSearching(false);
+                }
+              }}
+              placeholder="Search Spaazr accounts..."
+              className="pl-10"
+              maxLength={100}
+            />
+            {searching && (
+              <LoaderCircle className="absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 animate-spin text-slate-400" />
             )}
           </div>
-        )}
-      </section>
+
+          {search.trim().length < 2 ? (
+            <p className="mt-3 text-xs text-slate-400">
+              Enter at least two characters to search.
+            </p>
+          ) : (
+            <div className="mt-4 space-y-2">
+              {searching ? (
+                <p className="py-4 text-center text-sm text-slate-500">
+                  Searching Spaazr accounts...
+                </p>
+              ) : candidates.length > 0 ? (
+                candidates.map((candidate) => (
+                  <div
+                    key={candidate.id}
+                    className="flex flex-col justify-between gap-3 rounded-xl border border-slate-200 p-4 sm:flex-row sm:items-center"
+                  >
+                    <div className="min-w-0">
+                      <p className="font-semibold text-slate-900">
+                        {[candidate.first_name, candidate.last_name]
+                          .filter(Boolean)
+                          .join(" ") || "Spaazr user"}
+                      </p>
+                      <p className="mt-1 break-all text-sm text-slate-500">
+                        {candidate.email ||
+                          candidate.phone ||
+                          "No contact details"}
+                      </p>
+                      <p className="mt-1 text-xs text-slate-400">
+                        Account role: {formatStatus(candidate.platform_role)}
+                      </p>
+                    </div>
+
+                    <Button
+                      type="button"
+                      size="sm"
+                      onClick={() => selectCandidate(candidate)}
+                      className="shrink-0 gap-2 bg-shop-dark-green hover:bg-shop-light-green"
+                    >
+                      <UserPlus className="h-4 w-4" />
+                      Onboard
+                    </Button>
+                  </div>
+                ))
+              ) : (
+                <p className="rounded-xl border border-dashed border-slate-200 px-4 py-6 text-center text-sm text-slate-500">
+                  No eligible accounts found for this search.
+                </p>
+              )}
+            </div>
+          )}
+        </section>
+      )}
 
       <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white">
         <div className="border-b border-slate-200 px-5 py-4 sm:px-6">
           <h2 className="font-semibold text-slate-900">Registered drivers</h2>
           <p className="mt-1 text-sm text-slate-500">
-            Driver profiles and their current operational statuses.
+            Verification, employment and dispatch availability are managed
+            independently.
           </p>
         </div>
 
@@ -535,13 +795,14 @@ export default function DriversManager() {
               No drivers onboarded yet
             </p>
             <p className="mt-1 text-sm text-slate-500">
-              Search for an existing Spaazr account above to create the first
-              driver profile.
+              {canManage
+                ? "Search for an existing Spaazr account above to create the first driver profile."
+                : "There are no driver profiles to review yet."}
             </p>
           </div>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full min-w-212.5 text-left text-sm">
+            <table className="w-full min-w-262.5 text-left text-sm">
               <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
                 <tr>
                   <th className="px-5 py-3 font-semibold">Driver</th>
@@ -550,36 +811,63 @@ export default function DriversManager() {
                   <th className="px-5 py-3 font-semibold">Employment</th>
                   <th className="px-5 py-3 font-semibold">Availability</th>
                   <th className="px-5 py-3 font-semibold">Date onboarded</th>
+                  <th className="px-5 py-3 font-semibold">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {drivers.map((driver) => (
-                  <tr key={driver.id} className="hover:bg-slate-50/70">
-                    <td className="px-5 py-4">
-                      <p className="font-semibold text-slate-900">
-                        {driver.first_name} {driver.last_name}
-                      </p>
-                      <p className="mt-1 text-xs text-slate-400">
-                        {driver.clerk_user_id}
-                      </p>
-                    </td>
-                    <td className="px-5 py-4 text-slate-600">
-                      {driver.phone || "—"}
-                    </td>
-                    <td className="px-5 py-4">
-                      <StatusBadge value={driver.verification_status} />
-                    </td>
-                    <td className="px-5 py-4">
-                      <StatusBadge value={driver.employment_status} />
-                    </td>
-                    <td className="px-5 py-4">
-                      <StatusBadge value={driver.availability_status} />
-                    </td>
-                    <td className="px-5 py-4 whitespace-nowrap text-slate-500">
-                      {new Date(driver.created_at).toLocaleDateString()}
-                    </td>
-                  </tr>
-                ))}
+                {drivers.map((driver) => {
+                  const actions = getDriverActions(driver);
+
+                  return (
+                    <tr key={driver.id} className="hover:bg-slate-50/70">
+                      <td className="px-5 py-4">
+                        <p className="font-semibold text-slate-900">
+                          {driver.first_name} {driver.last_name}
+                        </p>
+                        <p className="mt-1 text-xs text-slate-400">
+                          {driver.clerk_user_id}
+                        </p>
+                      </td>
+                      <td className="px-5 py-4 text-slate-600">
+                        {driver.phone || "—"}
+                      </td>
+                      <td className="px-5 py-4">
+                        <StatusBadge value={driver.verification_status} />
+                      </td>
+                      <td className="px-5 py-4">
+                        <StatusBadge value={driver.employment_status} />
+                      </td>
+                      <td className="px-5 py-4">
+                        <StatusBadge value={driver.availability_status} />
+                      </td>
+                      <td className="whitespace-nowrap px-5 py-4 text-slate-500">
+                        {new Date(driver.created_at).toLocaleDateString()}
+                      </td>
+                      <td className="px-5 py-4">
+                        {actions.length > 0 ? (
+                          <div className="flex min-w-48 flex-col items-start gap-2">
+                            {actions.map((definition) => (
+                              <Button
+                                key={definition.action}
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                onClick={() => openAction(driver, definition)}
+                                className="h-auto min-h-8 whitespace-normal text-left"
+                              >
+                                {definition.title}
+                              </Button>
+                            ))}
+                          </div>
+                        ) : (
+                          <span className="text-xs text-slate-400">
+                            No available actions
+                          </span>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -711,6 +999,113 @@ export default function DriversManager() {
                 >
                   {saving && <LoaderCircle className="h-4 w-4 animate-spin" />}
                   Create driver profile
+                </Button>
+              </div>
+            </form>
+          </section>
+        </div>
+      )}
+
+      {pendingAction && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-slate-950/50 p-4"
+          role="presentation"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) closeAction();
+          }}
+        >
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="driver-action-title"
+            className="w-full max-w-lg rounded-2xl bg-white p-6 shadow-xl"
+          >
+            <h2
+              id="driver-action-title"
+              className="text-lg font-bold text-slate-900"
+            >
+              {pendingAction.definition.title}
+            </h2>
+
+            <p className="mt-2 text-sm leading-6 text-slate-600">
+              {pendingAction.definition.description}
+            </p>
+
+            <div className="mt-4 rounded-xl bg-slate-50 p-3">
+              <p className="text-sm font-semibold text-slate-900">
+                {pendingAction.driver.first_name}{" "}
+                {pendingAction.driver.last_name}
+              </p>
+              <p className="mt-1 text-xs text-slate-500">
+                Verification:{" "}
+                {formatStatus(pendingAction.driver.verification_status)}
+                {" · "}
+                Employment:{" "}
+                {formatStatus(pendingAction.driver.employment_status)}
+                {" · "}
+                Availability:{" "}
+                {formatStatus(pendingAction.driver.availability_status)}
+              </p>
+            </div>
+
+            <form onSubmit={submitAction} className="mt-5 space-y-4">
+              <div>
+                <label
+                  htmlFor="driver-action-reason"
+                  className="mb-1.5 block text-sm font-medium text-slate-700"
+                >
+                  {pendingAction.definition.reasonLabel || "Notes (optional)"}
+                  {pendingAction.definition.requiresReason ? (
+                    <span className="ml-1 text-red-600">*</span>
+                  ) : null}
+                </label>
+
+                <textarea
+                  id="driver-action-reason"
+                  value={actionReason}
+                  onChange={(event) => setActionReason(event.target.value)}
+                  rows={4}
+                  maxLength={1000}
+                  required={pendingAction.definition.requiresReason}
+                  placeholder={
+                    pendingAction.definition.requiresReason
+                      ? "Provide a reason of at least 10 characters..."
+                      : "Add an optional note..."
+                  }
+                  className="w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm outline-none transition focus:border-shop-light-green focus:ring-2 focus:ring-shop-light-green/20"
+                />
+
+                <p className="mt-1 text-xs text-slate-400">
+                  {actionReason.length}/1000 characters
+                  {pendingAction.definition.requiresReason
+                    ? " · Minimum 10 characters"
+                    : ""}
+                </p>
+              </div>
+
+              <div className="flex flex-col-reverse gap-2 pt-2 sm:flex-row sm:justify-end">
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={closeAction}
+                  disabled={actionSaving}
+                >
+                  Cancel
+                </Button>
+
+                <Button
+                  type="submit"
+                  disabled={
+                    actionSaving ||
+                    (pendingAction.definition.requiresReason &&
+                      actionReason.trim().length < 10)
+                  }
+                  className="gap-2 bg-shop-dark-green hover:bg-shop-light-green"
+                >
+                  {actionSaving && (
+                    <LoaderCircle className="h-4 w-4 animate-spin" />
+                  )}
+                  Confirm action
                 </Button>
               </div>
             </form>

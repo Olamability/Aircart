@@ -14,12 +14,20 @@ export default async function LogisticsDriversPage() {
     redirect("/");
   }
 
-  const authorization = await getLogisticsAuthorization(
-    userId,
-    permissions.logistics_drivers_manage,
-  );
+  const [viewAuthorization, manageAuthorization, verifyAuthorization] =
+    await Promise.all([
+      getLogisticsAuthorization(userId, permissions.logistics_drivers_view),
+      getLogisticsAuthorization(userId, permissions.logistics_drivers_manage),
+      getLogisticsAuthorization(
+        userId,
+        permissions.logistics_driver_verification,
+      ),
+    ]);
 
-  if (!authorization.allowed) {
+  if (
+    !viewAuthorization.allowed ||
+    (!manageAuthorization.allowed && !verifyAuthorization.allowed)
+  ) {
     redirect("/");
   }
 

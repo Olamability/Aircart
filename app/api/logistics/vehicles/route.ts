@@ -216,6 +216,9 @@ export async function GET(request: NextRequest) {
           "created_by_clerk_user_id",
           "created_at",
           "updated_at",
+          "verification_notes",
+          "verification_reviewed_by_clerk_user_id",
+          "verification_reviewed_at",
         ].join(", "),
       )
       .order("created_at", { ascending: false })

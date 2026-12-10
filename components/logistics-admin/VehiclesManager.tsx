@@ -4,14 +4,25 @@ import { useAuth } from "@clerk/nextjs";
 import {
   AlertCircle,
   CheckCircle2,
+  ClipboardCheck,
   LoaderCircle,
+  Plus,
   RefreshCw,
   ShieldCheck,
   Truck,
-  Plus,
   Package,
+  XCircle,
+  Power,
+  PowerOff,
+  CalendarCheck,
 } from "lucide-react";
-import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
+import {
+  type FormEvent,
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+} from "react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -28,6 +39,9 @@ interface Vehicle {
   capacity_kg: number | null;
   capacity_volume_cm3: number | null;
   verification_status: string;
+  verification_notes: string | null;
+  verification_reviewed_by_clerk_user_id: string | null;
+  verification_reviewed_at: string | null;
   availability_status: string;
   created_at: string;
   updated_at: string;
@@ -35,6 +49,7 @@ interface Vehicle {
 
 interface VehiclesResponse {
   vehicles?: Vehicle[];
+  vehicle?: Vehicle | null;
   can_manage?: boolean;
   error?: string;
   message?: string;
@@ -43,6 +58,20 @@ interface VehiclesResponse {
 interface Notice {
   type: "success" | "error";
   message: string;
+}
+
+type VerificationAction = "start_review" | "approve" | "reject";
+
+type VehicleOperation = "activate" | "set_available" | "set_unavailable";
+
+interface VerificationDialog {
+  vehicle: Vehicle;
+  action: VerificationAction;
+}
+
+interface OperationDialog {
+  vehicle: Vehicle;
+  action: VehicleOperation;
 }
 
 const initialForm = {
@@ -68,14 +97,17 @@ function StatusBadge({ value }: { value: string }) {
   const styles =
     normalized === "verified" ||
     normalized === "active" ||
-    normalized === "available"
+    normalized === "available" ||
+    normalized === "completed"
       ? "bg-emerald-50 text-emerald-700 ring-emerald-200"
       : normalized === "rejected" ||
           normalized === "suspended" ||
           normalized === "retired" ||
           normalized === "maintenance"
         ? "bg-red-50 text-red-700 ring-red-200"
-        : "bg-amber-50 text-amber-800 ring-amber-200";
+        : normalized === "assigned" || normalized === "in_use"
+          ? "bg-blue-50 text-blue-700 ring-blue-200"
+          : "bg-amber-50 text-amber-800 ring-amber-200";
 
   return (
     <span
@@ -86,6 +118,70 @@ function StatusBadge({ value }: { value: string }) {
   );
 }
 
+function getAvailableOperation(vehicle: Vehicle): VehicleOperation | null {
+  if (vehicle.verification_status !== "verified") {
+    return null;
+  }
+
+  if (
+    vehicle.availability_status === "assigned" ||
+    vehicle.availability_status === "in_use"
+  ) {
+    return null;
+  }
+
+  if (vehicle.status === "inactive") {
+    return "activate";
+  }
+
+  if (
+    vehicle.status === "active" &&
+    vehicle.availability_status === "unavailable"
+  ) {
+    return "set_available";
+  }
+
+  if (
+    vehicle.status === "active" &&
+    vehicle.availability_status === "available"
+  ) {
+    return "set_unavailable";
+  }
+
+  return null;
+}
+
+function operationDetails(action: VehicleOperation) {
+  switch (action) {
+    case "activate":
+      return {
+        title: "Activate vehicle",
+        description:
+          "This will move the verified vehicle into active fleet operations. It will remain unavailable until you separately make it available for dispatch.",
+        button: "Activate vehicle",
+        success: "Vehicle activated. It is still unavailable for dispatch.",
+      };
+
+    case "set_available":
+      return {
+        title: "Make vehicle available",
+        description:
+          "This will make the active, verified vehicle eligible for dispatch, subject to the dispatch system's other eligibility checks.",
+        button: "Make available",
+        success: "Vehicle is now available for dispatch.",
+      };
+
+    case "set_unavailable":
+      return {
+        title: "Make vehicle unavailable",
+        description:
+          "This will prevent the vehicle from receiving new dispatch assignments. Vehicles with an active assignment cannot be changed.",
+        button: "Make unavailable",
+        success: "Vehicle is now unavailable for dispatch.",
+      };
+  }
+}
+
 export default function VehiclesManager() {
   const { getToken, isLoaded, isSignedIn } = useAuth();
 
@@ -93,10 +189,21 @@ export default function VehiclesManager() {
   const [canManage, setCanManage] = useState(false);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [verificationSaving, setVerificationSaving] = useState(false);
+  const [operationSaving, setOperationSaving] = useState(false);
+
   const [showForm, setShowForm] = useState(false);
   const [form, setForm] = useState(initialForm);
+
   const [notice, setNotice] = useState<Notice | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
+
+  const [verificationDialog, setVerificationDialog] =
+    useState<VerificationDialog | null>(null);
+  const [verificationReason, setVerificationReason] = useState("");
+
+  const [operationDialog, setOperationDialog] =
+    useState<OperationDialog | null>(null);
 
   const loadVehicles = useCallback(async () => {
     if (!isLoaded || !isSignedIn) {
@@ -155,12 +262,20 @@ export default function VehiclesManager() {
     () => ({
       total: vehicles.length,
       pending: vehicles.filter(
-        (vehicle) => vehicle.verification_status === "pending",
+        (vehicle) =>
+          vehicle.verification_status === "pending" ||
+          vehicle.verification_status === "in_review",
       ).length,
       verified: vehicles.filter(
         (vehicle) => vehicle.verification_status === "verified",
       ).length,
       active: vehicles.filter((vehicle) => vehicle.status === "active").length,
+      available: vehicles.filter(
+        (vehicle) =>
+          vehicle.status === "active" &&
+          vehicle.verification_status === "verified" &&
+          vehicle.availability_status === "available",
+      ).length,
     }),
     [vehicles],
   );
@@ -174,6 +289,32 @@ export default function VehiclesManager() {
 
     setShowForm(false);
     setForm(initialForm);
+  }
+
+  function openVerificationDialog(
+    vehicle: Vehicle,
+    action: VerificationAction,
+  ) {
+    setNotice(null);
+    setVerificationReason("");
+    setVerificationDialog({ vehicle, action });
+  }
+
+  function closeVerificationDialog() {
+    if (verificationSaving) return;
+
+    setVerificationDialog(null);
+    setVerificationReason("");
+  }
+
+  function openOperationDialog(vehicle: Vehicle, action: VehicleOperation) {
+    setNotice(null);
+    setOperationDialog({ vehicle, action });
+  }
+
+  function closeOperationDialog() {
+    if (operationSaving) return;
+    setOperationDialog(null);
   }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
@@ -235,6 +376,142 @@ export default function VehiclesManager() {
     }
   }
 
+  async function handleVerificationSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+
+    if (!canManage || !verificationDialog) return;
+
+    const { vehicle, action } = verificationDialog;
+    const reason = verificationReason.trim();
+
+    if (action === "reject" && reason.length < 10) {
+      setNotice({
+        type: "error",
+        message: "Enter a rejection reason of at least 10 characters.",
+      });
+      return;
+    }
+
+    setVerificationSaving(true);
+    setNotice(null);
+
+    try {
+      const token = await getToken();
+
+      if (!token) {
+        throw new Error("Your session has expired. Please sign in again.");
+      }
+
+      const response = await fetch("/api/logistics/vehicles/verification", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          vehicle_id: vehicle.id,
+          action,
+          reason: reason || null,
+        }),
+      });
+
+      const result = (await response.json()) as VehiclesResponse;
+
+      if (!response.ok) {
+        throw new Error(
+          result.error || "Unable to update vehicle verification.",
+        );
+      }
+
+      setVerificationDialog(null);
+      setVerificationReason("");
+      setNotice({
+        type: "success",
+        message: result.message || "Vehicle verification updated.",
+      });
+      setRefreshKey((current) => current + 1);
+    } catch (error) {
+      setNotice({
+        type: "error",
+        message:
+          error instanceof Error
+            ? error.message
+            : "Unable to update vehicle verification.",
+      });
+    } finally {
+      setVerificationSaving(false);
+    }
+  }
+
+  async function handleOperationSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+
+    if (!canManage || !operationDialog) return;
+
+    const { vehicle, action } = operationDialog;
+
+    // Recheck the current vehicle state before sending the request.
+    // The database RPC remains the authoritative enforcement layer.
+    const currentOperation = getAvailableOperation(vehicle);
+
+    if (currentOperation !== action) {
+      setOperationDialog(null);
+      setNotice({
+        type: "error",
+        message:
+          "This vehicle's operational state has changed. Refresh the fleet and try again.",
+      });
+      setRefreshKey((current) => current + 1);
+      return;
+    }
+
+    setOperationSaving(true);
+    setNotice(null);
+
+    try {
+      const token = await getToken();
+
+      if (!token) {
+        throw new Error("Your session has expired. Please sign in again.");
+      }
+
+      const response = await fetch("/api/logistics/vehicles/operations", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          vehicle_id: vehicle.id,
+          action,
+        }),
+      });
+
+      const result = (await response.json()) as VehiclesResponse;
+
+      if (!response.ok) {
+        throw new Error(result.error || "Unable to update vehicle operations.");
+      }
+
+      setOperationDialog(null);
+      setNotice({
+        type: "success",
+        message: result.message || operationDetails(action).success,
+      });
+      setRefreshKey((current) => current + 1);
+    } catch (error) {
+      setNotice({
+        type: "error",
+        message:
+          error instanceof Error
+            ? error.message
+            : "Unable to update vehicle operations.",
+      });
+    } finally {
+      setOperationSaving(false);
+    }
+  }
+
   if (!isLoaded) {
     return (
       <div className="flex min-h-60 items-center justify-center">
@@ -251,6 +528,11 @@ export default function VehiclesManager() {
     );
   }
 
+  const dialogAction = verificationDialog?.action;
+  const selectedOperation = operationDialog
+    ? operationDetails(operationDialog.action)
+    : null;
+
   return (
     <div className="space-y-8">
       <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-start">
@@ -262,8 +544,8 @@ export default function VehiclesManager() {
             Vehicle Fleet
           </h1>
           <p className="mt-2 max-w-2xl text-sm leading-6 text-slate-500">
-            Register Spaazr fleet vehicles and monitor their verification,
-            operational status and availability.
+            Register Spaazr fleet vehicles and manage their verification,
+            operational status and dispatch availability.
           </p>
         </div>
 
@@ -298,6 +580,7 @@ export default function VehiclesManager() {
       {notice && (
         <div
           role="status"
+          aria-live="polite"
           className={`flex items-start gap-3 rounded-xl border p-4 text-sm ${
             notice.type === "success"
               ? "border-emerald-200 bg-emerald-50 text-emerald-800"
@@ -313,7 +596,7 @@ export default function VehiclesManager() {
         </div>
       )}
 
-      <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-5">
         <div className="rounded-2xl border border-slate-200 bg-white p-5">
           <div className="flex items-center justify-between">
             <p className="text-sm font-medium text-slate-500">Total vehicles</p>
@@ -327,7 +610,7 @@ export default function VehiclesManager() {
         <div className="rounded-2xl border border-slate-200 bg-white p-5">
           <div className="flex items-center justify-between">
             <p className="text-sm font-medium text-slate-500">
-              Pending verification
+              Awaiting verification
             </p>
             <ShieldCheck className="h-5 w-5 text-amber-500" />
           </div>
@@ -351,12 +634,24 @@ export default function VehiclesManager() {
         <div className="rounded-2xl border border-slate-200 bg-white p-5">
           <div className="flex items-center justify-between">
             <p className="text-sm font-medium text-slate-500">
-              Operational status: active
+              Active vehicles
             </p>
             <Package className="h-5 w-5 text-shop-light-green" />
           </div>
           <p className="mt-3 text-3xl font-bold text-slate-900">
             {statistics.active}
+          </p>
+        </div>
+
+        <div className="rounded-2xl border border-slate-200 bg-white p-5">
+          <div className="flex items-center justify-between">
+            <p className="text-sm font-medium text-slate-500">
+              Dispatch available
+            </p>
+            <CalendarCheck className="h-5 w-5 text-emerald-600" />
+          </div>
+          <p className="mt-3 text-3xl font-bold text-slate-900">
+            {statistics.available}
           </p>
         </div>
       </section>
@@ -365,7 +660,7 @@ export default function VehiclesManager() {
         <div className="border-b border-slate-200 px-5 py-4 sm:px-6">
           <h2 className="font-semibold text-slate-900">Registered vehicles</h2>
           <p className="mt-1 text-sm text-slate-500">
-            Fleet records and current operational readiness.
+            Review vehicle documentation and manage fleet operational readiness.
           </p>
         </div>
 
@@ -398,7 +693,7 @@ export default function VehiclesManager() {
           </div>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full min-w-260 text-left text-sm">
+            <table className="w-full min-w-275 text-left text-sm">
               <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
                 <tr>
                   <th className="px-5 py-3 font-semibold">Vehicle</th>
@@ -409,46 +704,206 @@ export default function VehiclesManager() {
                   <th className="px-5 py-3 font-semibold">Status</th>
                   <th className="px-5 py-3 font-semibold">Availability</th>
                   <th className="px-5 py-3 font-semibold">Registered</th>
+                  {canManage && (
+                    <th className="px-5 py-3 font-semibold">Fleet actions</th>
+                  )}
                 </tr>
               </thead>
+
               <tbody className="divide-y divide-slate-100">
-                {vehicles.map((vehicle) => (
-                  <tr key={vehicle.id} className="hover:bg-slate-50/70">
-                    <td className="px-5 py-4">
-                      <p className="font-semibold text-slate-900">
-                        {vehicle.registration_number}
-                      </p>
-                      <p className="mt-1 text-xs text-slate-500">
-                        {[vehicle.make, vehicle.model, vehicle.color]
-                          .filter(Boolean)
-                          .join(" · ") || "Vehicle details not supplied"}
-                      </p>
-                    </td>
-                    <td className="px-5 py-4 text-slate-600">
-                      {formatStatus(vehicle.vehicle_type)}
-                    </td>
-                    <td className="px-5 py-4 text-slate-600">
-                      {vehicle.manufacture_year ?? "—"}
-                    </td>
-                    <td className="px-5 py-4 text-slate-600">
-                      {vehicle.capacity_kg
-                        ? `${Number(vehicle.capacity_kg).toLocaleString()} kg`
-                        : "Not specified"}
-                    </td>
-                    <td className="px-5 py-4">
-                      <StatusBadge value={vehicle.verification_status} />
-                    </td>
-                    <td className="px-5 py-4">
-                      <StatusBadge value={vehicle.status} />
-                    </td>
-                    <td className="px-5 py-4">
-                      <StatusBadge value={vehicle.availability_status} />
-                    </td>
-                    <td className="whitespace-nowrap px-5 py-4 text-slate-500">
-                      {new Date(vehicle.created_at).toLocaleDateString()}
-                    </td>
-                  </tr>
-                ))}
+                {vehicles.map((vehicle) => {
+                  const operation = getAvailableOperation(vehicle);
+
+                  return (
+                    <tr key={vehicle.id} className="hover:bg-slate-50/70">
+                      <td className="px-5 py-4">
+                        <p className="font-semibold text-slate-900">
+                          {vehicle.registration_number}
+                        </p>
+                        <p className="mt-1 text-xs text-slate-500">
+                          {[vehicle.make, vehicle.model, vehicle.color]
+                            .filter(Boolean)
+                            .join(" · ") || "Vehicle details not supplied"}
+                        </p>
+                        {vehicle.verification_status === "rejected" &&
+                          vehicle.verification_notes && (
+                            <p className="mt-2 max-w-xs text-xs leading-5 text-red-700">
+                              Rejection reason: {vehicle.verification_notes}
+                            </p>
+                          )}
+                      </td>
+
+                      <td className="px-5 py-4 text-slate-600">
+                        {formatStatus(vehicle.vehicle_type)}
+                      </td>
+
+                      <td className="px-5 py-4 text-slate-600">
+                        {vehicle.manufacture_year ?? "—"}
+                      </td>
+
+                      <td className="px-5 py-4 text-slate-600">
+                        {vehicle.capacity_kg
+                          ? `${Number(vehicle.capacity_kg).toLocaleString()} kg`
+                          : "Not specified"}
+                      </td>
+
+                      <td className="px-5 py-4">
+                        <StatusBadge value={vehicle.verification_status} />
+                        {vehicle.verification_reviewed_at && (
+                          <p className="mt-1 whitespace-nowrap text-xs text-slate-400">
+                            {new Date(
+                              vehicle.verification_reviewed_at,
+                            ).toLocaleDateString()}
+                          </p>
+                        )}
+                      </td>
+
+                      <td className="px-5 py-4">
+                        <StatusBadge value={vehicle.status} />
+                      </td>
+
+                      <td className="px-5 py-4">
+                        <StatusBadge value={vehicle.availability_status} />
+                      </td>
+
+                      <td className="whitespace-nowrap px-5 py-4 text-slate-500">
+                        {new Date(vehicle.created_at).toLocaleDateString()}
+                      </td>
+
+                      {canManage && (
+                        <td className="px-5 py-4">
+                          <div className="flex min-w-45 flex-col items-start gap-2">
+                            {vehicle.verification_status === "pending" && (
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                className="gap-1.5 whitespace-nowrap"
+                                onClick={() =>
+                                  openVerificationDialog(
+                                    vehicle,
+                                    "start_review",
+                                  )
+                                }
+                              >
+                                <ClipboardCheck className="h-4 w-4" />
+                                Start review
+                              </Button>
+                            )}
+
+                            {vehicle.verification_status === "in_review" && (
+                              <div className="flex flex-wrap gap-2">
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  className="gap-1.5 bg-emerald-700 hover:bg-emerald-800"
+                                  onClick={() =>
+                                    openVerificationDialog(vehicle, "approve")
+                                  }
+                                >
+                                  <CheckCircle2 className="h-4 w-4" />
+                                  Approve
+                                </Button>
+
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="outline"
+                                  className="gap-1.5 border-red-200 text-red-700 hover:bg-red-50"
+                                  onClick={() =>
+                                    openVerificationDialog(vehicle, "reject")
+                                  }
+                                >
+                                  <XCircle className="h-4 w-4" />
+                                  Reject
+                                </Button>
+                              </div>
+                            )}
+
+                            {vehicle.verification_status !== "pending" &&
+                              vehicle.verification_status !== "in_review" && (
+                                <span className="text-xs text-slate-400">
+                                  Verification reviewed
+                                </span>
+                              )}
+
+                            {operation === "activate" && (
+                              <Button
+                                type="button"
+                                size="sm"
+                                className="gap-1.5 bg-shop-dark-green hover:bg-shop-light-green"
+                                onClick={() =>
+                                  openOperationDialog(vehicle, "activate")
+                                }
+                              >
+                                <Power className="h-4 w-4" />
+                                Activate vehicle
+                              </Button>
+                            )}
+
+                            {operation === "set_available" && (
+                              <Button
+                                type="button"
+                                size="sm"
+                                className="gap-1.5 bg-emerald-700 hover:bg-emerald-800"
+                                onClick={() =>
+                                  openOperationDialog(vehicle, "set_available")
+                                }
+                              >
+                                <CheckCircle2 className="h-4 w-4" />
+                                Make available
+                              </Button>
+                            )}
+
+                            {operation === "set_unavailable" && (
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                className="gap-1.5 border-amber-300 text-amber-800 hover:bg-amber-50"
+                                onClick={() =>
+                                  openOperationDialog(
+                                    vehicle,
+                                    "set_unavailable",
+                                  )
+                                }
+                              >
+                                <PowerOff className="h-4 w-4" />
+                                Make unavailable
+                              </Button>
+                            )}
+
+                            {!operation &&
+                              vehicle.verification_status === "verified" &&
+                              (vehicle.availability_status === "assigned" ||
+                                vehicle.availability_status === "in_use") && (
+                                <span className="text-xs font-medium text-blue-700">
+                                  Reserved by an active assignment
+                                </span>
+                              )}
+
+                            {!operation &&
+                              vehicle.verification_status !== "verified" && (
+                                <span className="text-xs text-slate-400">
+                                  Verification required
+                                </span>
+                              )}
+
+                            {!operation &&
+                              vehicle.verification_status === "verified" &&
+                              vehicle.status !== "inactive" &&
+                              vehicle.status !== "active" && (
+                                <span className="text-xs text-slate-400">
+                                  {formatStatus(vehicle.status)} vehicles cannot
+                                  be dispatched
+                                </span>
+                              )}
+                          </div>
+                        </td>
+                      )}
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -475,9 +930,10 @@ export default function VehiclesManager() {
             >
               Register fleet vehicle
             </h2>
+
             <p className="mt-1 text-sm leading-6 text-slate-500">
               Enter the vehicle&apos;s registration and capacity details.
-              Approval and dispatch availability are managed separately.
+              Verification and dispatch availability are managed separately.
             </p>
 
             <form onSubmit={handleSubmit} className="mt-5 space-y-4">
@@ -643,9 +1099,8 @@ export default function VehiclesManager() {
               </div>
 
               <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs leading-5 text-amber-800">
-                This registration does not verify the vehicle, activate it or
-                make it available for dispatch. Those actions require separate
-                operational approval.
+                Registration does not verify the vehicle, activate it or make it
+                available for dispatch.
               </div>
 
               <div className="flex flex-col-reverse gap-2 pt-2 sm:flex-row sm:justify-end">
@@ -669,6 +1124,251 @@ export default function VehiclesManager() {
                 </Button>
               </div>
             </form>
+          </section>
+        </div>
+      )}
+
+      {verificationDialog && canManage && (
+        <div
+          className="fixed inset-0 z-60 flex items-center justify-center overflow-y-auto bg-slate-950/50 p-4"
+          role="presentation"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) {
+              closeVerificationDialog();
+            }
+          }}
+        >
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="vehicle-verification-title"
+            className="my-8 w-full max-w-lg rounded-2xl bg-white p-6 shadow-xl"
+          >
+            <div className="flex items-start gap-3">
+              <div className="rounded-xl bg-slate-100 p-2.5">
+                <ShieldCheck className="h-6 w-6 text-shop-dark-green" />
+              </div>
+
+              <div>
+                <h2
+                  id="vehicle-verification-title"
+                  className="font-bold text-slate-900"
+                >
+                  {dialogAction === "start_review"
+                    ? "Start vehicle verification"
+                    : dialogAction === "approve"
+                      ? "Approve vehicle verification"
+                      : "Reject vehicle verification"}
+                </h2>
+                <p className="mt-1 text-sm text-slate-500">
+                  {verificationDialog.vehicle.registration_number}
+                </p>
+              </div>
+            </div>
+
+            <form
+              onSubmit={handleVerificationSubmit}
+              className="mt-5 space-y-4"
+            >
+              {dialogAction === "start_review" && (
+                <p className="text-sm leading-6 text-slate-600">
+                  Move this vehicle into the review queue. Inspect its
+                  registration and supporting documents before making a
+                  decision.
+                </p>
+              )}
+
+              {dialogAction === "approve" && (
+                <>
+                  <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm leading-6 text-emerald-800">
+                    Approval confirms that the vehicle has passed verification.
+                    It will remain inactive and unavailable until separately
+                    activated and made available for operations.
+                  </div>
+
+                  <label
+                    htmlFor="vehicle-approval-notes"
+                    className="block text-sm font-medium text-slate-700"
+                  >
+                    Review notes (optional)
+                  </label>
+
+                  <textarea
+                    id="vehicle-approval-notes"
+                    value={verificationReason}
+                    onChange={(event) =>
+                      setVerificationReason(event.target.value)
+                    }
+                    maxLength={1000}
+                    rows={3}
+                    placeholder="Add any verification observations..."
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm outline-none focus:border-shop-light-green focus:ring-2 focus:ring-shop-light-green/20"
+                  />
+                </>
+              )}
+
+              {dialogAction === "reject" && (
+                <>
+                  <div className="rounded-xl border border-red-200 bg-red-50 p-3 text-sm leading-6 text-red-800">
+                    Rejection keeps the vehicle unavailable. Provide a clear
+                    reason so the issue can be understood and addressed.
+                  </div>
+
+                  <label
+                    htmlFor="vehicle-rejection-reason"
+                    className="block text-sm font-medium text-slate-700"
+                  >
+                    Rejection reason *
+                  </label>
+
+                  <textarea
+                    id="vehicle-rejection-reason"
+                    value={verificationReason}
+                    onChange={(event) =>
+                      setVerificationReason(event.target.value)
+                    }
+                    required
+                    minLength={10}
+                    maxLength={1000}
+                    rows={4}
+                    placeholder="Explain why the vehicle did not pass verification..."
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm outline-none focus:border-red-400 focus:ring-2 focus:ring-red-100"
+                  />
+
+                  <p className="text-xs text-slate-400">
+                    At least 10 characters. Maximum 1000 characters.
+                  </p>
+                </>
+              )}
+
+              <div className="flex flex-col-reverse gap-2 pt-2 sm:flex-row sm:justify-end">
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={closeVerificationDialog}
+                  disabled={verificationSaving}
+                >
+                  Cancel
+                </Button>
+
+                <Button
+                  type="submit"
+                  disabled={
+                    verificationSaving ||
+                    (dialogAction === "reject" &&
+                      verificationReason.trim().length < 10)
+                  }
+                  className={
+                    dialogAction === "reject"
+                      ? "gap-2 bg-red-700 hover:bg-red-800"
+                      : "gap-2 bg-shop-dark-green hover:bg-shop-light-green"
+                  }
+                >
+                  {verificationSaving && (
+                    <LoaderCircle className="h-4 w-4 animate-spin" />
+                  )}
+
+                  {dialogAction === "start_review"
+                    ? "Start review"
+                    : dialogAction === "approve"
+                      ? "Confirm approval"
+                      : "Confirm rejection"}
+                </Button>
+              </div>
+            </form>
+          </section>
+        </div>
+      )}
+
+      {operationDialog && selectedOperation && canManage && (
+        <div
+          className="fixed inset-0 z-70 flex items-center justify-center overflow-y-auto bg-slate-950/50 p-4"
+          role="presentation"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) {
+              closeOperationDialog();
+            }
+          }}
+        >
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="vehicle-operation-title"
+            className="my-8 w-full max-w-lg rounded-2xl bg-white p-6 shadow-xl"
+          >
+            <div className="flex items-start gap-3">
+              <div className="rounded-xl bg-slate-100 p-2.5">
+                <Truck className="h-6 w-6 text-shop-dark-green" />
+              </div>
+
+              <div>
+                <h2
+                  id="vehicle-operation-title"
+                  className="font-bold text-slate-900"
+                >
+                  {selectedOperation.title}
+                </h2>
+                <p className="mt-1 text-sm text-slate-500">
+                  {operationDialog.vehicle.registration_number}
+                </p>
+              </div>
+            </div>
+
+            <div className="mt-5 space-y-4">
+              <p className="text-sm leading-6 text-slate-600">
+                {selectedOperation.description}
+              </p>
+
+              <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
+                <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+                  Current vehicle state
+                </p>
+
+                <div className="mt-3 flex flex-wrap gap-2">
+                  <StatusBadge
+                    value={operationDialog.vehicle.verification_status}
+                  />
+                  <StatusBadge value={operationDialog.vehicle.status} />
+                  <StatusBadge
+                    value={operationDialog.vehicle.availability_status}
+                  />
+                </div>
+              </div>
+
+              <form
+                onSubmit={handleOperationSubmit}
+                className="flex flex-col-reverse gap-2 pt-2 sm:flex-row sm:justify-end"
+              >
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={closeOperationDialog}
+                  disabled={operationSaving}
+                >
+                  Cancel
+                </Button>
+
+                <Button
+                  type="submit"
+                  disabled={operationSaving}
+                  className={
+                    operationDialog.action === "set_unavailable"
+                      ? "gap-2 bg-amber-700 hover:bg-amber-800"
+                      : "gap-2 bg-shop-dark-green hover:bg-shop-light-green"
+                  }
+                >
+                  {operationSaving ? (
+                    <LoaderCircle className="h-4 w-4 animate-spin" />
+                  ) : operationDialog.action === "set_unavailable" ? (
+                    <PowerOff className="h-4 w-4" />
+                  ) : (
+                    <Power className="h-4 w-4" />
+                  )}
+
+                  {selectedOperation.button}
+                </Button>
+              </form>
+            </div>
           </section>
         </div>
       )}

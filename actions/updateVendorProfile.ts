@@ -5,6 +5,7 @@ import { revalidatePath } from "next/cache";
 import { auth, currentUser } from "@clerk/nextjs/server";
 import { requirePermission } from "@/lib/guards";
 import { permissions } from "@/lib/permissions";
+import { requireVendorCapability } from "@/lib/capabilities";
 import { getCurrentVendor } from "@/lib/vendor";
 import { writeClient } from "@/sanity/lib/writeClient";
 
@@ -108,6 +109,7 @@ const buildProfileFields = (
 };
 
 export const updateVendorProfile = async (data: VendorProfileInput) => {
+  await requireVendorCapability();
   await requirePermission(permissions.vendor_profile_update);
 
   const { userId } = await auth();

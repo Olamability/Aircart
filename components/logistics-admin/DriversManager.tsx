@@ -23,9 +23,18 @@ interface Driver {
   first_name: string;
   last_name: string;
   phone: string | null;
+  driver_type: "driver" | "rider";
   verification_status: string;
+  verification_notes?: string | null;
+  verification_expires_at?: string | null;
   employment_status: string;
+  employment_notes?: string | null;
   availability_status: string;
+  capability_status?: string;
+  capability_reason?: string | null;
+  has_active_assignment?: boolean;
+  account_restricted?: boolean;
+  account_restriction_status?: "restricted" | "unrestricted" | "unknown";
   created_at: string;
   updated_at: string;
 }
@@ -41,6 +50,7 @@ interface Candidate {
 
 interface DriversResponse {
   drivers?: Driver[];
+  capability_schema_available?: boolean;
   eligible_users?: Candidate[];
   error?: string;
 }
@@ -58,10 +68,17 @@ interface Notice {
 
 type DriverAction =
   | "start_review"
+  | "start_reverification"
   | "approve_verification"
   | "reject_verification"
+  | "suspend_verification"
+  | "revoke_verification"
+  | "expire_verification"
   | "activate_employment"
+  | "deactivate_employment"
+  | "reactivate_employment"
   | "suspend_employment"
+  | "reinstate_employment"
   | "terminate_employment"
   | "set_available"
   | "set_unavailable";
@@ -78,6 +95,7 @@ const initialForm = {
   first_name: "",
   last_name: "",
   phone: "",
+  driver_type: "" as "" | "driver" | "rider",
 };
 
 function formatStatus(value: string) {
@@ -96,11 +114,15 @@ function StatusBadge({ value }: { value: string }) {
       ? "bg-emerald-50 text-emerald-700 ring-emerald-200"
       : normalized === "rejected" ||
           normalized === "suspended" ||
-          normalized === "terminated"
+          normalized === "terminated" ||
+          normalized === "revoked" ||
+          normalized === "expired"
         ? "bg-red-50 text-red-700 ring-red-200"
         : normalized === "busy"
           ? "bg-blue-50 text-blue-700 ring-blue-200"
-          : "bg-amber-50 text-amber-700 ring-amber-200";
+          : normalized === "inactive" || normalized === "none"
+            ? "bg-slate-100 text-slate-700 ring-slate-300"
+            : "bg-amber-50 text-amber-700 ring-amber-200";
 
   return (
     <span
@@ -118,6 +140,8 @@ export default function DriversManager() {
   const [candidates, setCandidates] = useState<Candidate[]>([]);
   const [canManage, setCanManage] = useState(false);
   const [canVerify, setCanVerify] = useState(false);
+  const [capabilitySchemaAvailable, setCapabilitySchemaAvailable] =
+    useState<boolean | null>(null);
 
   const [search, setSearch] = useState("");
   const [selectedCandidate, setSelectedCandidate] = useState<Candidate | null>(
@@ -139,6 +163,22 @@ export default function DriversManager() {
 
   const [notice, setNotice] = useState<Notice | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
+  const [currentTime, setCurrentTime] = useState<number | null>(null);
+
+  useEffect(() => {
+    const initialTimeout = window.setTimeout(() => {
+      setCurrentTime(Date.now());
+    }, 0);
+
+    const interval = window.setInterval(() => {
+      setCurrentTime(Date.now());
+    }, 60_000);
+
+    return () => {
+      window.clearTimeout(initialTimeout);
+      window.clearInterval(interval);
+    };
+  }, []);
 
   const loadDrivers = useCallback(async () => {
     if (!isLoaded || !isSignedIn) {
@@ -147,6 +187,7 @@ export default function DriversManager() {
     }
 
     setLoading(true);
+    setCapabilitySchemaAvailable(null);
 
     try {
       const token = await getToken();
@@ -191,9 +232,13 @@ export default function DriversManager() {
       }
 
       setDrivers(driversResult.drivers ?? []);
+      setCapabilitySchemaAvailable(
+        driversResult.capability_schema_available === true,
+      );
       setCanManage(permissionsResult.can_manage === true);
       setCanVerify(permissionsResult.can_verify === true);
     } catch (error) {
+      setCapabilitySchemaAvailable(null);
       setNotice({
         type: "error",
         message:
@@ -298,6 +343,7 @@ export default function DriversManager() {
       first_name: candidate.first_name,
       last_name: candidate.last_name,
       phone: candidate.phone ?? "",
+      driver_type: "",
     });
     setShowForm(true);
     setNotice(null);
@@ -337,6 +383,7 @@ export default function DriversManager() {
           first_name: form.first_name.trim(),
           last_name: form.last_name.trim(),
           phone: form.phone.trim(),
+          driver_type: form.driver_type,
         }),
       });
 
@@ -462,13 +509,26 @@ export default function DriversManager() {
   function getDriverActions(driver: Driver): ActionDefinition[] {
     const actions: ActionDefinition[] = [];
 
-    if (canVerify) {
-      if (driver.verification_status === "pending") {
+    if (capabilitySchemaAvailable !== true) {
+      return actions;
+    }
+
+    const isTerminated = driver.employment_status === "terminated";
+
+    if (canVerify && !isTerminated) {
+      if (
+        ["pending", "rejected", "suspended", "expired"].includes(
+          driver.verification_status,
+        )
+      ) {
         actions.push({
           action: "start_review",
-          title: "Start verification review",
+          title:
+            driver.verification_status === "pending"
+              ? "Start verification review"
+              : "Start re-verification review",
           description:
-            "Move this driver into verification review. This does not approve or activate the driver.",
+            "Move this driver into verification review. Availability remains off until all checks are approved.",
           requiresReason: false,
         });
       }
@@ -486,38 +546,120 @@ export default function DriversManager() {
             action: "reject_verification",
             title: "Reject verification",
             description:
-              "Reject this driver's verification. The driver will remain unavailable for dispatch.",
+              "Reject this driver's verification. Operational capability and availability will be restricted.",
             requiresReason: true,
             reasonLabel: "Rejection reason",
+          },
+        );
+      }
+
+      if (driver.verification_status === "verified") {
+        actions.push(
+          {
+            action: "start_reverification",
+            title: "Require re-verification",
+            description:
+              "Return this driver to verification review and suspend active operational capability until re-approved.",
+            requiresReason: true,
+            reasonLabel: "Re-verification reason",
+          },
+          {
+            action: "suspend_verification",
+            title: "Suspend verification",
+            description:
+              "Temporarily suspend this driver's verification and operational eligibility.",
+            requiresReason: true,
+            reasonLabel: "Suspension reason",
+          },
+          {
+            action: "expire_verification",
+            title: "Mark verification expired",
+            description:
+              "Mark the driver's verification documents as expired and remove dispatch eligibility.",
+            requiresReason: true,
+            reasonLabel: "Expiration reason",
+          },
+          {
+            action: "revoke_verification",
+            title: "Revoke verification",
+            description:
+              "Revoke this driver's verified status and restrict operational access.",
+            requiresReason: true,
+            reasonLabel: "Revocation reason",
           },
         );
       }
     }
 
     if (canManage) {
+      const verificationExpired =
+        currentTime === null ||
+        (Boolean(driver.verification_expires_at) &&
+          new Date(driver.verification_expires_at as string).getTime() <=
+            currentTime);
+      const verificationValid =
+        driver.verification_status === "verified" && !verificationExpired;
+      const capabilityNotRevoked = driver.capability_status !== "revoked";
+
       if (
-        driver.verification_status === "verified" &&
-        ["pending", "suspended"].includes(driver.employment_status)
+        verificationValid &&
+        capabilityNotRevoked &&
+        driver.employment_status === "pending"
       ) {
         actions.push({
           action: "activate_employment",
-          title:
-            driver.employment_status === "suspended"
-              ? "Reactivate employment"
-              : "Activate employment",
+          title: "Activate employment",
           description:
-            "Approve this driver's employment. Availability will remain unavailable until explicitly enabled.",
+            "Approve this driver's employment and ensure operational capability. Availability remains off until enabled.",
           requiresReason: false,
+        });
+      }
+
+      if (
+        verificationValid &&
+        capabilityNotRevoked &&
+        driver.employment_status === "inactive"
+      ) {
+        actions.push({
+          action: "reactivate_employment",
+          title: "Reactivate employment",
+          description:
+            "Restore this deactivated driver to active employment after review.",
+          requiresReason: true,
+          reasonLabel: "Reactivation reason",
+        });
+      }
+
+      if (
+        verificationValid &&
+        capabilityNotRevoked &&
+        driver.employment_status === "suspended"
+      ) {
+        actions.push({
+          action: "reinstate_employment",
+          title: "Reinstate employment",
+          description:
+            "Reinstate this suspended driver to active employment after authorized review.",
+          requiresReason: true,
+          reasonLabel: "Reinstatement reason",
         });
       }
 
       if (driver.employment_status === "active") {
         actions.push(
           {
+            action: "deactivate_employment",
+            title: "Deactivate employment",
+            description:
+              "Set this driver's employment to inactive and suspend operational eligibility until reactivated.",
+            requiresReason: true,
+            reasonLabel: "Deactivation reason",
+          },
+          {
             action: "suspend_employment",
             title: "Suspend employment",
             description:
-              "Suspend this driver's employment and immediately make the driver unavailable.",
+              "Suspend this driver's employment and restrict operational capability and availability.",
             requiresReason: true,
             reasonLabel: "Suspension reason",
           },
@@ -525,29 +667,35 @@ export default function DriversManager() {
             action: "terminate_employment",
             title: "Terminate employment",
             description:
-              "Terminate this driver's employment permanently. This also makes the driver unavailable.",
+              "Terminate this driver's employment and permanently revoke their driver/rider capability.",
             requiresReason: true,
             reasonLabel: "Termination reason",
           },
         );
       }
 
-      if (driver.employment_status === "suspended") {
+      if (["inactive", "suspended", "pending"].includes(driver.employment_status)) {
         actions.push({
           action: "terminate_employment",
           title: "Terminate employment",
           description:
-            "Terminate this driver's suspended employment permanently.",
+            "Terminate this driver's employment permanently and revoke their driver/rider capability.",
           requiresReason: true,
           reasonLabel: "Termination reason",
         });
       }
 
+      const capabilityActive = driver.capability_status === "active";
       const eligible =
-        driver.verification_status === "verified" &&
-        driver.employment_status === "active";
+        verificationValid &&
+        driver.employment_status === "active" &&
+        capabilityActive &&
+        driver.account_restriction_status === "unrestricted";
 
-      if (eligible && driver.availability_status === "available") {
+      if (
+        driver.availability_status === "available" &&
+        !driver.has_active_assignment
+      ) {
         actions.push({
           action: "set_unavailable",
           title: "Make unavailable",
@@ -557,7 +705,8 @@ export default function DriversManager() {
         });
       } else if (
         eligible &&
-        ["unavailable", "offline"].includes(driver.availability_status)
+        ["unavailable", "offline"].includes(driver.availability_status) &&
+        !driver.has_active_assignment
       ) {
         actions.push({
           action: "set_available",
@@ -631,6 +780,25 @@ export default function DriversManager() {
             <AlertCircle className="mt-0.5 h-5 w-5 shrink-0" />
           )}
           <span>{notice.message}</span>
+        </div>
+      )}
+
+      {!loading && capabilitySchemaAvailable !== true && (
+        <div
+          role="alert"
+          className="flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900"
+        >
+          <AlertCircle className="mt-0.5 h-5 w-5 shrink-0" />
+          <div>
+            <p className="font-semibold">
+              Driver lifecycle controls are temporarily unavailable
+            </p>
+            <p className="mt-1 leading-6">
+              {capabilitySchemaAvailable === false
+                ? "The Stage 4 logistics capability database migration has not been applied. Driver profiles can be viewed, but verification, employment and availability changes are disabled."
+                : "The system could not confirm that the required logistics capability infrastructure is ready. Controls remain disabled until readiness can be verified."}
+            </p>
+          </div>
         </div>
       )}
 
@@ -807,8 +975,10 @@ export default function DriversManager() {
                 <tr>
                   <th className="px-5 py-3 font-semibold">Driver</th>
                   <th className="px-5 py-3 font-semibold">Phone</th>
+                  <th className="px-5 py-3 font-semibold">Classification</th>
                   <th className="px-5 py-3 font-semibold">Verification</th>
                   <th className="px-5 py-3 font-semibold">Employment</th>
+                  <th className="px-5 py-3 font-semibold">Capability</th>
                   <th className="px-5 py-3 font-semibold">Availability</th>
                   <th className="px-5 py-3 font-semibold">Date onboarded</th>
                   <th className="px-5 py-3 font-semibold">Actions</th>
@@ -827,9 +997,24 @@ export default function DriversManager() {
                         <p className="mt-1 text-xs text-slate-400">
                           {driver.clerk_user_id}
                         </p>
+                        {driver.account_restriction_status === "restricted" && (
+                          <p className="mt-1 text-xs font-medium text-red-600">
+                            Platform account banned/locked
+                          </p>
+                        )}
+                        {driver.account_restriction_status === "unknown" && (
+                          <p className="mt-1 text-xs font-medium text-amber-700">
+                            Platform account status could not be verified
+                          </p>
+                        )}
                       </td>
                       <td className="px-5 py-4 text-slate-600">
                         {driver.phone || "—"}
+                      </td>
+                      <td className="px-5 py-4 text-slate-600">
+                        {driver.driver_type === "driver"
+                          ? "Driver"
+                          : "Dispatch rider"}
                       </td>
                       <td className="px-5 py-4">
                         <StatusBadge value={driver.verification_status} />
@@ -838,7 +1023,17 @@ export default function DriversManager() {
                         <StatusBadge value={driver.employment_status} />
                       </td>
                       <td className="px-5 py-4">
-                        <StatusBadge value={driver.availability_status} />
+                        <StatusBadge value={driver.capability_status ?? "none"} />
+                      </td>
+                      <td className="px-5 py-4">
+                        <div className="flex flex-col items-start gap-1">
+                          <StatusBadge value={driver.availability_status} />
+                          {driver.has_active_assignment && (
+                            <span className="text-xs font-medium text-blue-700">
+                              Active assignment
+                            </span>
+                          )}
+                        </div>
                       </td>
                       <td className="whitespace-nowrap px-5 py-4 text-slate-500">
                         {new Date(driver.created_at).toLocaleDateString()}
@@ -910,6 +1105,38 @@ export default function DriversManager() {
             </div>
 
             <form onSubmit={handleSubmit} className="mt-5 space-y-4">
+              <div>
+                <label
+                  htmlFor="driver-type"
+                  className="mb-1.5 block text-sm font-medium text-slate-700"
+                >
+                  Logistics classification
+                </label>
+                <select
+                  id="driver-type"
+                  value={form.driver_type}
+                  onChange={(event) =>
+                    setForm((current) => ({
+                      ...current,
+                      driver_type: event.target.value as
+                        "" | "driver" | "rider",
+                    }))
+                  }
+                  required
+                  className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm shadow-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  <option value="">Select classification</option>
+                  <option value="driver">
+                    Driver — car, van, truck or other approved non-motorcycle
+                    vehicle
+                  </option>
+                  <option value="rider">Dispatch rider — motorcycle</option>
+                </select>
+                <p className="mt-1 text-xs text-slate-500">
+                  Choose the operational vehicle category. This cannot be
+                  inferred from the account.
+                </p>
+              </div>
               <div>
                 <label
                   htmlFor="driver-first-name"
@@ -993,7 +1220,10 @@ export default function DriversManager() {
                 <Button
                   type="submit"
                   disabled={
-                    saving || !form.first_name.trim() || !form.last_name.trim()
+                    saving ||
+                    !form.first_name.trim() ||
+                    !form.last_name.trim() ||
+                    !form.driver_type
                   }
                   className="gap-2 bg-shop-dark-green hover:bg-shop-light-green"
                 >

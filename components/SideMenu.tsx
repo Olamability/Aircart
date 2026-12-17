@@ -14,6 +14,7 @@ interface SidebarProps {
   onClose: () => void;
   dashboardHref?: string | null;
   dashboardLabel?: string | null;
+  vendorDashboardHref?: string | null;
 }
 
 const SideMenu: FC<SidebarProps> = ({
@@ -21,6 +22,7 @@ const SideMenu: FC<SidebarProps> = ({
   onClose,
   dashboardHref,
   dashboardLabel,
+  vendorDashboardHref,
 }) => {
   const pathname = usePathname();
   const sidebarRef = useOutsideClick<HTMLDivElement>(onClose);
@@ -77,6 +79,16 @@ const SideMenu: FC<SidebarProps> = ({
           >
             <LayoutDashboard className="h-4 w-4" />
             <span>{effectiveDashboardLabel || "Go to Dashboard"}</span>
+          </Link>
+        )}
+        {vendorDashboardHref && vendorDashboardHref !== effectiveDashboardHref && (
+          <Link
+            href={vendorDashboardHref}
+            onClick={onClose}
+            className="flex items-center gap-2 rounded-lg bg-sky-500/20 border border-sky-400/40 px-3.5 py-2.5 text-xs font-semibold text-sky-300 hover:bg-sky-600 hover:text-white transition"
+          >
+            <LayoutDashboard className="h-4 w-4" />
+            <span>Vendor Portal</span>
           </Link>
         )}
 

@@ -7,11 +7,13 @@ import SideMenu from "./SideMenu";
 interface MobileMenuProps {
   dashboardHref?: string | null;
   dashboardLabel?: string | null;
+  vendorDashboardHref?: string | null;
 }
 
 const MobileMenu: React.FC<MobileMenuProps> = ({
   dashboardHref,
   dashboardLabel,
+  vendorDashboardHref,
 }) => {
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
   return (
@@ -28,6 +30,7 @@ const MobileMenu: React.FC<MobileMenuProps> = ({
           onClose={() => setIsSidebarOpen(false)}
           dashboardHref={dashboardHref}
           dashboardLabel={dashboardLabel}
+          vendorDashboardHref={vendorDashboardHref}
         />
       </div>
     </>

@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
+import { clerkClient } from "@clerk/nextjs/server";
 
+import { syncOperationalCapabilityToClerkMetadata } from "@/lib/capabilities";
 import { authenticateMobileRequest } from "@/lib/mobileAuth";
 import { getCorsHeaders } from "@/lib/cors";
 import { getLogisticsAuthorization } from "@/lib/logistics/authorization";
@@ -11,17 +13,52 @@ export const dynamic = "force-dynamic";
 
 const verificationActions = [
   "start_review",
+  "start_reverification",
   "approve_verification",
   "reject_verification",
+  "suspend_verification",
+  "revoke_verification",
+  "expire_verification",
 ] as const;
 
 const managementActions = [
   "activate_employment",
+  "deactivate_employment",
+  "reactivate_employment",
   "suspend_employment",
+  "reinstate_employment",
   "terminate_employment",
   "set_available",
   "set_unavailable",
 ] as const;
+
+const reasonRequiredActions = new Set<string>([
+  "start_reverification",
+  "reject_verification",
+  "suspend_verification",
+  "revoke_verification",
+  "expire_verification",
+  "deactivate_employment",
+  "reactivate_employment",
+  "suspend_employment",
+  "reinstate_employment",
+  "terminate_employment",
+]);
+
+const selfProtectedActions = new Set<string>([
+  "approve_verification",
+  "activate_employment",
+  "reactivate_employment",
+  "reinstate_employment",
+]);
+
+const activeAccountRequiredActions = new Set<string>([
+  "approve_verification",
+  "activate_employment",
+  "reactivate_employment",
+  "reinstate_employment",
+  "set_available",
+]);
 
 type VerificationAction = (typeof verificationActions)[number];
 type ManagementAction = (typeof managementActions)[number];
@@ -150,14 +187,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    if (
-      [
-        "reject_verification",
-        "suspend_employment",
-        "terminate_employment",
-      ].includes(action) &&
-      reason.length < 10
-    ) {
+    if (reasonRequiredActions.has(action) && reason.length < 10) {
       return jsonError(
         "Please provide a reason of at least 10 characters.",
         400,
@@ -174,15 +204,56 @@ export async function POST(request: NextRequest) {
       requiredPermission,
     );
 
-    if (
-      !authorization.allowed ||
-      authorization.logisticsRoles.includes("driver")
-    ) {
+    if (!authorization.allowed) {
       return jsonError(
         "You do not have permission to perform this driver action.",
         403,
         headers,
       );
+    }
+
+    const { data: targetDriver, error: targetLookupError } = await supabaseAdmin
+      .from("logistics_drivers")
+      .select("id, clerk_user_id, driver_type")
+      .eq("id", driverId)
+      .maybeSingle<{
+        id: string;
+        clerk_user_id: string;
+        driver_type: "driver" | "rider";
+      }>();
+
+    if (targetLookupError) {
+      throw targetLookupError;
+    }
+
+    if (!targetDriver) {
+      return jsonError("Driver profile not found.", 404, headers);
+    }
+
+    if (
+      selfProtectedActions.has(action) &&
+      targetDriver.clerk_user_id === actorId
+    ) {
+      return jsonError(
+        "You cannot approve or activate your own driver lifecycle status.",
+        403,
+        headers,
+      );
+    }
+
+    if (activeAccountRequiredActions.has(action)) {
+      const clerk = await clerkClient();
+      const targetUser = await clerk.users
+        .getUser(targetDriver.clerk_user_id)
+        .catch(() => null);
+
+      if (!targetUser || targetUser.banned || targetUser.locked) {
+        return jsonError(
+          "This user's platform account is suspended, locked, or unavailable and cannot be activated or made available.",
+          409,
+          headers,
+        );
+      }
     }
 
     const { data, error } = await supabaseAdmin.rpc(
@@ -197,6 +268,10 @@ export async function POST(request: NextRequest) {
     );
 
     if (error) {
+      if (error.code === "42501") {
+        return jsonError(error.message, 403, headers);
+      }
+
       if (error.code === "P0002") {
         return jsonError("Driver profile not found.", 404, headers);
       }
@@ -212,11 +287,55 @@ export async function POST(request: NextRequest) {
       throw error;
     }
 
+    const rpcResult = (data ?? {}) as {
+      driver?: { clerk_user_id?: string; driver_type?: string } | null;
+      capability_status?: string;
+      has_active_assignment?: boolean;
+      active_assignment_ids?: string[];
+    };
+
+    const capabilityType =
+      rpcResult.driver?.driver_type === "driver" ||
+      rpcResult.driver?.driver_type === "rider"
+        ? rpcResult.driver.driver_type
+        : targetDriver.driver_type;
+
+    if (
+      capabilityType &&
+      rpcResult.capability_status &&
+      rpcResult.capability_status !== "none"
+    ) {
+      try {
+        await syncOperationalCapabilityToClerkMetadata(
+          targetDriver.clerk_user_id,
+          capabilityType,
+          rpcResult.capability_status === "active",
+          {
+            action: `DRIVER_LIFECYCLE_${action.toUpperCase()}`,
+            performedBy: actorId,
+            details: reason || `Driver lifecycle action '${action}'`,
+          },
+        );
+      } catch (mirrorError) {
+        console.warn(
+          "Driver lifecycle committed in Supabase, but Clerk capability metadata sync failed:",
+          mirrorError,
+        );
+      }
+    }
+
+    const hasActiveAssignment = Boolean(rpcResult.has_active_assignment);
+
     return NextResponse.json(
       {
         success: true,
-        message: "Driver status updated successfully.",
-        driver: data?.driver ?? null,
+        message: hasActiveAssignment
+          ? "Driver status updated. Notice: this driver still has an active assignment that must be reassigned or cancelled before clearing busy status."
+          : "Driver status updated successfully.",
+        driver: rpcResult.driver ?? null,
+        capability_status: rpcResult.capability_status ?? "none",
+        has_active_assignment: hasActiveAssignment,
+        active_assignment_ids: rpcResult.active_assignment_ids ?? [],
       },
       { status: 200, headers },
     );

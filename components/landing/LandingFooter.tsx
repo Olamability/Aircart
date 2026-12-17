@@ -12,7 +12,8 @@ const footerLinks = {
   ],
   Partners: [
     { title: "Become a Vendor", href: "/become-a-partner/vendor" },
-    { title: "Become a Rider", href: "/become-a-partner/rider" },
+    { title: "Become a Driver", href: "/become-a-driver" },
+    { title: "Become a Dispatch Rider", href: "/become-a-rider" },
   ],
 };
 

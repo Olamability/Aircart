@@ -1,7 +1,6 @@
-
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { ChevronDown, Menu, X, ArrowUpRight } from "lucide-react";
 
@@ -21,44 +20,43 @@ export default function LandingHeader() {
   const [shouldRender, setShouldRender] = useState(false);
   const [partnerOpen, setPartnerOpen] = useState(false);
 
-  const closeMenus = () => {
+  const renderTimeout = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const closeMenus = useCallback(() => {
     setMobileMenuOpen(false);
     setPartnerOpen(false);
-  };
 
-  // Manage drawer visibility, scroll locking and Escape key.
-  useEffect(() => {
-    let timeout: ReturnType<typeof setTimeout> | undefined;
-
-    if (mobileMenuOpen) {
-      setShouldRender(true);
-
-      const previousOverflow = document.body.style.overflow;
-      document.body.style.overflow = "hidden";
-
-      const handleKeyDown = (event: KeyboardEvent) => {
-        if (event.key === "Escape") {
-          closeMenus();
-        }
-      };
-
-      document.addEventListener("keydown", handleKeyDown);
-
-      return () => {
-        document.body.style.overflow = previousOverflow;
-        document.removeEventListener("keydown", handleKeyDown);
-      };
-    }
-
-    // Wait for the closing animation before hiding the drawer.
-    timeout = setTimeout(() => {
+    if (renderTimeout.current) clearTimeout(renderTimeout.current);
+    renderTimeout.current = setTimeout(() => {
       setShouldRender(false);
+      renderTimeout.current = null;
     }, 300);
+  }, []);
+
+  // Keep document side effects synchronized with the drawer's open state.
+  useEffect(() => {
+    if (!mobileMenuOpen) return;
+
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") closeMenus();
+    };
+
+    document.addEventListener("keydown", handleKeyDown);
 
     return () => {
-      if (timeout) clearTimeout(timeout);
+      document.body.style.overflow = previousOverflow;
+      document.removeEventListener("keydown", handleKeyDown);
     };
-  }, [mobileMenuOpen]);
+  }, [mobileMenuOpen, closeMenus]);
+
+  useEffect(() => {
+    return () => {
+      if (renderTimeout.current) clearTimeout(renderTimeout.current);
+    };
+  }, []);
 
   return (
     <>
@@ -101,8 +99,9 @@ export default function LandingHeader() {
                   Become a Partner
                   <ChevronDown
                     size={15}
-                    className={`transition-transform duration-200 ${partnerOpen ? "rotate-180" : ""
-                      }`}
+                    className={`transition-transform duration-200 ${
+                      partnerOpen ? "rotate-180" : ""
+                    }`}
                   />
                 </button>
 
@@ -129,16 +128,35 @@ export default function LandingHeader() {
                       </Link>
 
                       <Link
-                        href="/become-a-partner"
+                        href="/become-a-driver"
                         onClick={closeMenus}
                         className="group flex items-center justify-between rounded-lg px-4 py-3 transition-colors hover:bg-shop-light-green/10"
                       >
                         <div>
                           <p className="text-sm font-semibold text-slate-900">
-                            Become a Rider
+                            Become a Driver
                           </p>
                           <p className="mt-0.5 text-xs text-slate-500">
-                            Move with Spaazr
+                            Join the Spaazr driver network
+                          </p>
+                        </div>
+                        <ArrowUpRight
+                          size={16}
+                          className="text-slate-400 group-hover:text-shop-dark-green"
+                        />
+                      </Link>
+
+                      <Link
+                        href="/become-a-rider"
+                        onClick={closeMenus}
+                        className="group flex items-center justify-between rounded-lg px-4 py-3 transition-colors hover:bg-shop-light-green/10"
+                      >
+                        <div>
+                          <p className="text-sm font-semibold text-slate-900">
+                            Become a Dispatch Rider
+                          </p>
+                          <p className="mt-0.5 text-xs text-slate-500">
+                            Join the Spaazr rider network
                           </p>
                         </div>
                         <ArrowUpRight
@@ -182,8 +200,16 @@ export default function LandingHeader() {
               aria-expanded={mobileMenuOpen}
               aria-controls="landing-mobile-navigation"
               onClick={() => {
-                setMobileMenuOpen((open) => !open);
-                setPartnerOpen(false);
+                if (mobileMenuOpen) {
+                  closeMenus();
+                } else {
+                  if (renderTimeout.current)
+                    clearTimeout(renderTimeout.current);
+                  renderTimeout.current = null;
+                  setShouldRender(true);
+                  setMobileMenuOpen(true);
+                  setPartnerOpen(false);
+                }
               }}
               className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-shop-light-green/10 text-shop-dark-green transition-colors hover:bg-shop-light-green/20 lg:hidden"
             >
@@ -205,8 +231,9 @@ export default function LandingHeader() {
             tabIndex={mobileMenuOpen ? 0 : -1}
             aria-label="Close navigation menu"
             onClick={closeMenus}
-            className={`absolute inset-0 h-full w-full bg-slate-950/50 backdrop-blur-sm transition-opacity duration-300 ease-in-out ${mobileMenuOpen ? "opacity-100" : "opacity-0"
-              }`}
+            className={`absolute inset-0 h-full w-full bg-slate-950/50 backdrop-blur-sm transition-opacity duration-300 ease-in-out ${
+              mobileMenuOpen ? "opacity-100" : "opacity-0"
+            }`}
           />
 
           {/* Sliding drawer */}
@@ -215,8 +242,9 @@ export default function LandingHeader() {
             role="dialog"
             aria-modal="true"
             aria-label="Mobile navigation"
-            className={`absolute left-0 top-0 flex h-[100dvh] w-[85vw] max-w-[420px] flex-col overflow-hidden border-r border-slate-200 bg-white shadow-2xl transition-transform duration-300 ease-in-out ${mobileMenuOpen ? "translate-x-0" : "-translate-x-full"
-              }`}
+            className={`absolute left-0 top-0 flex h-[100dvh] w-[85vw] max-w-[420px] flex-col overflow-hidden border-r border-slate-200 bg-white shadow-2xl transition-transform duration-300 ease-in-out ${
+              mobileMenuOpen ? "translate-x-0" : "-translate-x-full"
+            }`}
           >
             {/* Drawer header */}
             <div className="flex shrink-0 items-center justify-between border-b border-slate-100 px-5 py-5">
@@ -260,11 +288,11 @@ export default function LandingHeader() {
                     className="flex w-full items-center justify-between px-2 text-left text-sm font-semibold text-slate-700"
                   >
                     Become a Partner
-
                     <ChevronDown
                       size={17}
-                      className={`transition-transform duration-200 ${partnerOpen ? "rotate-180" : ""
-                        }`}
+                      className={`transition-transform duration-200 ${
+                        partnerOpen ? "rotate-180" : ""
+                      }`}
                     />
                   </button>
 
@@ -280,12 +308,20 @@ export default function LandingHeader() {
                       </Link>
 
                       <Link
-                        href="/become-a-partner/rider"
+                        href="/become-a-driver"
                         onClick={closeMenus}
                         tabIndex={mobileMenuOpen ? 0 : -1}
                         className="block rounded-lg px-3 py-3 text-sm text-slate-600 transition-colors hover:bg-shop-light-green/10 hover:text-shop-dark-green"
                       >
-                        Become a Rider
+                        Become a Driver
+                      </Link>
+                      <Link
+                        href="/become-a-rider"
+                        onClick={closeMenus}
+                        tabIndex={mobileMenuOpen ? 0 : -1}
+                        className="block rounded-lg px-3 py-3 text-sm text-slate-600 transition-colors hover:bg-shop-light-green/10 hover:text-shop-dark-green"
+                      >
+                        Become a Dispatch Rider
                       </Link>
                     </div>
                   )}

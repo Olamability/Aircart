@@ -79,7 +79,7 @@ export const toggleCategoryVisibility = async (categoryId: string, hidden: boole
 export const createBrand = async (title: string, description?: string) => {
   await requirePermission(permissions.brands_create);
   const role = await getUserRole();
-  if (role === "vendor") {
+  if (role === "vendor" || role === "customer") {
     await requireApprovedVendor();
   }
 

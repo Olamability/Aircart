@@ -1,14 +1,18 @@
-
 "use client";
 
-import React, { useState, ReactNode } from "react";
+import React, {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { UserButton } from "@clerk/nextjs";
 import {
   Menu,
   X,
-  Home,
   Store,
   ExternalLink,
   LayoutDashboard,
@@ -33,12 +37,17 @@ import {
   Key,
   Webhook,
   Sliders,
-  ChevronRight,
-  LucideIcon,
+  PanelLeftClose,
+  PanelLeftOpen,
+  type LucideIcon,
 } from "lucide-react";
 
 import Breadcrumbs from "@/components/navigation/Breadcrumbs";
 import Logo from "../Logo";
+
+/* -------------------------------------------------------------------------- */
+/*  Types                                                                     */
+/* -------------------------------------------------------------------------- */
 
 interface NavigationItem {
   title: string;
@@ -62,8 +71,14 @@ interface SidebarContentProps {
   badgeLabel: string;
   badgeColor: string;
   pathname: string;
+  collapsed?: boolean;
   onNavigate?: () => void;
+  closeButtonRef?: React.Ref<HTMLButtonElement>;
 }
+
+/* -------------------------------------------------------------------------- */
+/*  Constants                                                                 */
+/* -------------------------------------------------------------------------- */
 
 const iconMap: Record<string, LucideIcon> = {
   Dashboard: LayoutDashboard,
@@ -95,6 +110,15 @@ const iconMap: Record<string, LucideIcon> = {
   "System Settings": Sliders,
 };
 
+const COLLAPSE_KEY = "dashboard:sidebar-collapsed";
+
+const focusRing =
+  "outline-none focus-visible:ring-2 focus-visible:ring-[#3B9C3C]/50 focus-visible:ring-offset-1";
+
+/* -------------------------------------------------------------------------- */
+/*  Sidebar                                                                   */
+/* -------------------------------------------------------------------------- */
+
 const SidebarContent: React.FC<SidebarContentProps> = ({
   navigation,
   roleTitle,
@@ -102,149 +126,166 @@ const SidebarContent: React.FC<SidebarContentProps> = ({
   badgeLabel,
   badgeColor,
   pathname,
+  collapsed = false,
   onNavigate,
+  closeButtonRef,
 }) => {
-  const isCurrentActive = (href: string) => {
-    if (href === dashboardRoot) {
-      return pathname === dashboardRoot;
-    }
-
-    return pathname === href || pathname.startsWith(`${href}/`);
-  };
+  // Only the most specific matching item is active, so nested routes such as
+  // /admin/products and /admin/products/new never light up two items at once.
+  const activeHref = navigation
+    .filter(
+      (item) =>
+        pathname === item.href ||
+        (item.href !== dashboardRoot && pathname.startsWith(`${item.href}/`)),
+    )
+    .sort((a, b) => b.href.length - a.href.length)[0]?.href;
 
   return (
     <div className="flex h-full flex-col bg-white">
-      {/* Brand Header */}
-      <div className="border-b border-slate-100 px-5 pb-5 pt-6">
-        <div className="flex items-center justify-between">
+      {/* Brand row: height matches the top header so the two rules line up */}
+      <div
+        className={`flex h-16 shrink-0 items-center border-b border-slate-100 lg:h-[72px] ${
+          collapsed ? "justify-center px-2" : "justify-between px-5"
+        }`}
+      >
+        {collapsed ? (
+          <Link
+            href={dashboardRoot}
+            aria-label="Dashboard home"
+            className={`flex h-10 w-10 items-center justify-center rounded-xl bg-[#063C28] text-white ${focusRing}`}
+          >
+            <LayoutDashboard className="h-5 w-5" />
+          </Link>
+        ) : (
           <Logo href="/" onClick={onNavigate} />
+        )}
 
-          {onNavigate && (
-            <button
-              type="button"
-              onClick={onNavigate}
-              aria-label="Close navigation menu"
-              className="rounded-xl p-2 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700 lg:hidden"
-            >
-              <X className="h-5 w-5" />
-            </button>
-          )}
-        </div>
-
-        <div className="mt-5 flex items-center gap-3">
-          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#063C28] text-white">
-            <LayoutDashboard className="h-4 w-4" />
-          </div>
-
-          <div className="min-w-0 flex-1">
-            <p className="truncate text-sm font-bold text-slate-800">
-              {roleTitle}
-            </p>
-
-            <span
-              className={`mt-1 inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider ${badgeColor}`}
-            >
-              {badgeLabel}
-            </span>
-          </div>
-        </div>
+        {onNavigate && (
+          <button
+            ref={closeButtonRef}
+            type="button"
+            onClick={onNavigate}
+            aria-label="Close navigation menu"
+            className={`-mr-2 flex h-10 w-10 items-center justify-center rounded-xl text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-800 lg:hidden ${focusRing}`}
+          >
+            <X className="h-5 w-5" />
+          </button>
+        )}
       </div>
 
-      {/* Public Storefront Link */}
-      <div className="px-4 pt-5">
+      {/* Role card */}
+      {!collapsed && (
+        <div className="px-4 pt-4">
+          <div className="flex items-center gap-3 rounded-2xl bg-slate-50 p-3 ring-1 ring-inset ring-slate-100">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#063C28] text-white shadow-sm">
+              <LayoutDashboard className="h-[18px] w-[18px]" />
+            </div>
+
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-sm font-semibold text-slate-900">
+                {roleTitle}
+              </p>
+              <span
+                className={`mt-1 inline-flex max-w-full items-center truncate rounded-full border px-2 py-0.5 text-[11px] font-semibold ${badgeColor}`}
+              >
+                {badgeLabel}
+              </span>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Navigation */}
+      <nav
+        aria-label={`${roleTitle} navigation`}
+        className={`flex-1 overflow-y-auto overscroll-contain py-4 [scrollbar-width:thin] ${
+          collapsed ? "px-2" : "px-4"
+        }`}
+      >
+        {!collapsed && (
+          <p className="mb-2 px-3 text-xs font-medium text-slate-400">Menu</p>
+        )}
+
+        <ul className="space-y-0.5">
+          {navigation.map((item) => {
+            const Icon = iconMap[item.title] || LayoutDashboard;
+            const active = item.href === activeHref;
+
+            return (
+              <li key={item.href}>
+                <Link
+                  href={item.href}
+                  onClick={onNavigate}
+                  aria-current={active ? "page" : undefined}
+                  title={collapsed ? item.title : undefined}
+                  className={`group relative flex min-h-11 items-center rounded-xl text-sm transition-colors duration-150 ${focusRing} ${
+                    collapsed ? "justify-center px-0" : "gap-3 px-3"
+                  } ${
+                    active
+                      ? "bg-[#063C28] font-semibold text-white shadow-sm"
+                      : "font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-900"
+                  }`}
+                >
+                  {/* Active indicator */}
+                  {active && !collapsed && (
+                    <span
+                      aria-hidden="true"
+                      className="absolute -left-4 top-1/2 h-5 w-1 -translate-y-1/2 rounded-r-full bg-[#F28C28]"
+                    />
+                  )}
+
+                  <Icon
+                    className={`h-[18px] w-[18px] shrink-0 transition-colors ${
+                      active
+                        ? "text-[#F28C28]"
+                        : "text-slate-400 group-hover:text-slate-700"
+                    }`}
+                  />
+
+                  {collapsed ? (
+                    <span className="sr-only">{item.title}</span>
+                  ) : (
+                    <span className="truncate">{item.title}</span>
+                  )}
+                </Link>
+              </li>
+            );
+          })}
+        </ul>
+      </nav>
+
+      {/* Footer: one clear route to the storefront */}
+      <div
+        className={`shrink-0 border-t border-slate-100 pt-3 ${
+          collapsed ? "px-2" : "px-4"
+        } pb-[max(1rem,env(safe-area-inset-bottom))]`}
+      >
         <Link
           href="/shop"
           onClick={onNavigate}
-          className="group flex items-center justify-between rounded-xl border border-dashed border-[#DCE7DF] bg-[#F6F9F6] px-3.5 py-3 transition hover:border-[#3B9C3C] hover:bg-[#EDF5EE]"
+          title={collapsed ? "Visit storefront" : undefined}
+          className={`group flex min-h-11 items-center rounded-xl text-sm font-medium text-slate-600 transition-colors hover:bg-emerald-50 hover:text-[#063C28] ${focusRing} ${
+            collapsed ? "justify-center" : "gap-3 px-3"
+          }`}
         >
-          <div className="flex items-center gap-3">
-            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-white text-[#063C28] shadow-sm">
-              <Store className="h-4 w-4" />
-            </div>
-
-            <div>
-              <p className="text-xs font-bold text-[#063C28]">
-                Marketplace Home
-              </p>
-              <p className="mt-0.5 text-[10px] text-slate-500">
-                Visit public storefront
-              </p>
-            </div>
-          </div>
-
-          <ExternalLink className="h-3.5 w-3.5 text-slate-400 transition group-hover:text-[#063C28]" />
+          <Store className="h-[18px] w-[18px] shrink-0 text-[#3B9C3C]" />
+          {collapsed ? (
+            <span className="sr-only">Visit storefront</span>
+          ) : (
+            <>
+              <span className="flex-1 truncate">Visit storefront</span>
+              <ExternalLink className="h-3.5 w-3.5 text-slate-300 transition-colors group-hover:text-[#063C28]" />
+            </>
+          )}
         </Link>
-      </div>
-
-      {/* Navigation */}
-      <div className="flex-1 overflow-y-auto px-4 pb-5 pt-7">
-        <p className="mb-3 px-3 text-[10px] font-bold uppercase tracking-[0.16em] text-slate-400">
-          {roleTitle} Navigation
-        </p>
-
-        <nav className="space-y-1">
-          {navigation.map((item) => {
-            const Icon = iconMap[item.title] || LayoutDashboard;
-            const active = isCurrentActive(item.href);
-
-            return (
-              <Link
-                key={item.href}
-                href={item.href}
-                onClick={onNavigate}
-                aria-current={active ? "page" : undefined}
-                className={`group relative flex min-h-11 items-center justify-between rounded-xl px-3.5 py-3 text-sm transition-all duration-200 ${active
-                    ? "bg-[#063C28] font-semibold text-white shadow-sm"
-                    : "text-slate-600 hover:bg-[#F3F7F3] hover:text-[#063C28]"
-                  }`}
-              >
-                <div className="flex min-w-0 items-center gap-3">
-                  <Icon
-                    className={`h-[18px] w-[18px] shrink-0 transition-colors ${active
-                        ? "text-[#F28C28]"
-                        : "text-slate-400 group-hover:text-[#063C28]"
-                      }`}
-                  />
-
-                  <span className="truncate">{item.title}</span>
-                </div>
-
-                {active && (
-                  <ChevronRight className="h-4 w-4 shrink-0 text-white/70" />
-                )}
-              </Link>
-            );
-          })}
-        </nav>
-      </div>
-
-      {/* Sidebar Footer */}
-      <div className="border-t border-slate-100 bg-[#FCFDFC] px-5 pb-5 pt-4">
-        <Link
-          href="/"
-          onClick={onNavigate}
-          className="flex items-center gap-3 rounded-lg px-2 py-2 text-xs font-medium text-slate-500 transition hover:text-[#063C28]"
-        >
-          <Home className="h-4 w-4 text-slate-400" />
-          <span>Go to Customer Storefront</span>
-        </Link>
-
-        <div className="mt-3 flex items-center justify-between border-t border-slate-100 pt-4">
-          <div>
-            <p className="text-xs font-semibold text-slate-700">
-              Manage Session
-            </p>
-            <p className="mt-0.5 text-[10px] text-slate-400">
-              Account & security
-            </p>
-          </div>
-
-          <UserButton />
-        </div>
       </div>
     </div>
   );
 };
+
+/* -------------------------------------------------------------------------- */
+/*  Shell                                                                     */
+/* -------------------------------------------------------------------------- */
 
 const DashboardLayoutShell: React.FC<DashboardLayoutShellProps> = ({
   navigation,
@@ -256,98 +297,200 @@ const DashboardLayoutShell: React.FC<DashboardLayoutShellProps> = ({
   children,
 }) => {
   const [mobileOpen, setMobileOpen] = useState(false);
-  const pathname = usePathname();
+  const [collapsed, setCollapsed] = useState(false);
+  const pathname = usePathname() ?? "";
+
+  const menuButtonRef = useRef<HTMLButtonElement>(null);
+  const closeButtonRef = useRef<HTMLButtonElement>(null);
+
+  const closeMobile = useCallback(() => setMobileOpen(false), []);
+
+  // Restore the desktop collapsed preference (after mount, to avoid a
+  // hydration mismatch).
+  useEffect(() => {
+    try {
+      setCollapsed(window.localStorage.getItem(COLLAPSE_KEY) === "1");
+    } catch {
+      /* storage unavailable: keep default */
+    }
+  }, []);
+
+  const toggleCollapsed = () => {
+    setCollapsed((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem(COLLAPSE_KEY, next ? "1" : "0");
+      } catch {
+        /* ignore */
+      }
+      return next;
+    });
+  };
+
+  // Close the drawer whenever the route changes.
+  useEffect(() => {
+    setMobileOpen(false);
+  }, [pathname]);
+
+  // Drawer behaviour: lock page scroll, close on Escape, move focus in and
+  // return it to the menu button when closed.
+  useEffect(() => {
+    if (!mobileOpen) return;
+
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    closeButtonRef.current?.focus();
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setMobileOpen(false);
+    };
+    document.addEventListener("keydown", onKeyDown);
+
+    const menuButton = menuButtonRef.current;
+
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      document.removeEventListener("keydown", onKeyDown);
+      menuButton?.focus();
+    };
+  }, [mobileOpen]);
+
+  // If the viewport grows past the drawer breakpoint, close the drawer.
+  useEffect(() => {
+    const media = window.matchMedia("(min-width: 1024px)");
+    const onChange = (event: MediaQueryListEvent) => {
+      if (event.matches) setMobileOpen(false);
+    };
+    media.addEventListener("change", onChange);
+    return () => media.removeEventListener("change", onChange);
+  }, []);
+
+  const sidebarProps = {
+    navigation,
+    roleTitle,
+    dashboardRoot,
+    badgeLabel,
+    badgeColor,
+    pathname,
+  };
 
   return (
-    <div className="flex min-h-screen bg-[#F5F7F5]">
-      {/* Desktop Sidebar */}
-      <aside className="sticky top-0 z-30 hidden h-screen w-[270px] shrink-0 flex-col border-r border-slate-200/80 bg-white lg:flex">
-        <SidebarContent
-          navigation={navigation}
-          roleTitle={roleTitle}
-          dashboardRoot={dashboardRoot}
-          badgeLabel={badgeLabel}
-          badgeColor={badgeColor}
-          pathname={pathname}
-        />
+    <div className="flex min-h-dvh bg-[#F4F6F4]">
+      {/* Skip link for keyboard users */}
+      <a
+        href="#main-content"
+        className="sr-only z-[60] rounded-lg bg-white px-4 py-2 text-sm font-semibold text-[#063C28] shadow-lg focus:not-sr-only focus:fixed focus:left-4 focus:top-4"
+      >
+        Skip to content
+      </a>
+
+      {/* Desktop sidebar (lg and up) */}
+      <aside
+        className={`sticky top-0 z-30 hidden h-dvh shrink-0 border-r border-slate-200/80 bg-white transition-[width] duration-200 motion-reduce:transition-none lg:block ${
+          collapsed ? "w-[76px]" : "w-[272px]"
+        }`}
+      >
+        <SidebarContent {...sidebarProps} collapsed={collapsed} />
       </aside>
 
-      {/* Mobile Navigation Drawer */}
+      {/* Mobile and tablet drawer (below lg) */}
       {mobileOpen && (
-        <div className="fixed inset-0 z-50 lg:hidden">
+        <div
+          className="fixed inset-0 z-50 lg:hidden"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Navigation menu"
+        >
           <button
             type="button"
+            tabIndex={-1}
             aria-label="Close navigation menu"
-            className="fixed inset-0 bg-slate-950/45 backdrop-blur-[2px]"
-            onClick={() => setMobileOpen(false)}
+            className="fixed inset-0 bg-slate-950/50 backdrop-blur-[2px] motion-safe:animate-in motion-safe:fade-in motion-safe:duration-200"
+            onClick={closeMobile}
           />
 
-          <aside className="fixed inset-y-0 left-0 z-50 w-[290px] max-w-[85vw] animate-in slide-in-from-left duration-200">
+          <aside className="fixed inset-y-0 left-0 z-50 h-dvh w-[300px] max-w-[88vw] overflow-hidden rounded-r-3xl shadow-2xl motion-safe:animate-in motion-safe:slide-in-from-left motion-safe:duration-200">
             <SidebarContent
-              navigation={navigation}
-              roleTitle={roleTitle}
-              dashboardRoot={dashboardRoot}
-              badgeLabel={badgeLabel}
-              badgeColor={badgeColor}
-              pathname={pathname}
-              onNavigate={() => setMobileOpen(false)}
+              {...sidebarProps}
+              onNavigate={closeMobile}
+              closeButtonRef={closeButtonRef}
             />
           </aside>
         </div>
       )}
 
-      {/* Main Dashboard */}
+      {/* Main column */}
       <div className="flex min-w-0 flex-1 flex-col">
-        {/* Top Header */}
-        <header className="sticky top-0 z-20 flex h-[72px] w-full items-center justify-between border-b border-slate-200/80 bg-white/90 px-4 backdrop-blur-xl sm:px-6 lg:px-8">
-          <div className="flex min-w-0 items-center gap-3">
+        {/* Top header */}
+        <header className="sticky top-0 z-20 flex h-16 w-full items-center justify-between gap-3 border-b border-slate-200/80 bg-white/80 px-3 pt-[env(safe-area-inset-top)] backdrop-blur-xl supports-[backdrop-filter]:bg-white/70 sm:px-6 lg:h-[72px] lg:px-8">
+          <div className="flex min-w-0 flex-1 items-center gap-1.5 sm:gap-3">
+            {/* Mobile menu button */}
             <button
+              ref={menuButtonRef}
               type="button"
               onClick={() => setMobileOpen(true)}
               aria-label="Open navigation menu"
               aria-expanded={mobileOpen}
-              className="rounded-xl p-2.5 text-slate-600 transition hover:bg-slate-100 hover:text-[#063C28] lg:hidden"
+              className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-slate-600 transition-colors hover:bg-slate-100 hover:text-[#063C28] lg:hidden ${focusRing}`}
             >
               <Menu className="h-5 w-5" />
             </button>
 
-            <div className="min-w-0">
+            {/* Desktop collapse toggle */}
+            <button
+              type="button"
+              onClick={toggleCollapsed}
+              aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+              aria-pressed={collapsed}
+              className={`hidden h-10 w-10 shrink-0 items-center justify-center rounded-xl text-slate-500 transition-colors hover:bg-slate-100 hover:text-[#063C28] lg:flex ${focusRing}`}
+            >
+              {collapsed ? (
+                <PanelLeftOpen className="h-5 w-5" />
+              ) : (
+                <PanelLeftClose className="h-5 w-5" />
+              )}
+            </button>
+
+            <div className="min-w-0 flex-1 overflow-hidden">
               <Breadcrumbs />
             </div>
           </div>
 
-          {/* Header Utilities */}
-          <div className="ml-3 flex shrink-0 items-center gap-3">
+          {/* Header utilities */}
+          <div className="flex shrink-0 items-center gap-2 sm:gap-3">
             {vendorStoreUrl && (
               <Link
                 href={vendorStoreUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="hidden items-center gap-2 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-600 shadow-sm transition hover:border-[#B8D1BE] hover:bg-[#F6F9F6] hover:text-[#063C28] sm:inline-flex"
+                aria-label="Open public storefront in a new tab"
+                className={`inline-flex h-10 items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-600 shadow-sm transition-colors hover:border-[#B8D1BE] hover:bg-[#F6F9F6] hover:text-[#063C28] max-lg:w-10 lg:px-3.5 ${focusRing}`}
               >
                 <Store className="h-4 w-4 text-[#3B9C3C]" />
-                <span>Public Storefront</span>
-                <ExternalLink className="h-3 w-3 text-slate-400" />
+                <span className="hidden lg:inline">Public storefront</span>
+                <ExternalLink className="hidden h-3 w-3 text-slate-400 lg:block" />
               </Link>
             )}
 
             <span
-              className={`hidden items-center rounded-full border px-3 py-1.5 text-[10px] font-bold uppercase tracking-wider md:inline-flex ${badgeColor}`}
+              className={`hidden items-center rounded-full border px-3 py-1.5 text-xs font-semibold xl:inline-flex ${badgeColor}`}
             >
               {badgeLabel}
             </span>
 
-            <div className="border-l border-slate-200 pl-3">
+            <div className="flex h-10 items-center border-l border-slate-200 pl-2 sm:pl-3">
               <UserButton />
             </div>
           </div>
         </header>
 
-        {/* Page Content */}
-        <main className="w-full min-w-0 flex-1 px-4 py-6 sm:px-6 sm:py-7 lg:px-8 lg:py-8">
-          <div className="mx-auto w-full max-w-[1600px]">
-            {children}
-          </div>
+        {/* Page content */}
+        <main
+          id="main-content"
+          tabIndex={-1}
+          className="w-full min-w-0 flex-1 px-3 py-5 pb-[max(2rem,env(safe-area-inset-bottom))] outline-none sm:px-6 sm:py-6 lg:px-8 lg:py-8 2xl:px-10"
+        >
+          <div className="mx-auto w-full max-w-[1600px]">{children}</div>
         </main>
       </div>
     </div>

@@ -13,27 +13,33 @@ import Link from "next/link";
 import { Logs, LayoutDashboard } from "lucide-react";
 import { getMyOrders } from "@/sanity/queries";
 import { getUserRole } from "@/lib/roles";
+import { getCurrentVendorCapability } from "@/lib/capabilities";
 
 const Header = async () => {
-  const user = await currentUser();
-  const { userId } = await auth();
-  const role = await getUserRole();
+  const [{ userId }, user, role] = await Promise.all([
+    auth(),
+    currentUser(),
+    getUserRole(),
+  ]);
+
+  const vendorAuth = userId ? await getCurrentVendorCapability() : null;
+  const hasVendorAccess = Boolean(vendorAuth?.hasVendorCapability);
 
   let dashboardHref: string | null = null;
   let dashboardLabel: string | null = null;
 
-  if (role === "vendor") {
-    dashboardHref = "/vendor";
-    dashboardLabel = "Vendor";
-  } else if (role === "product_manager") {
-    dashboardHref = "/admin/products";
-    dashboardLabel = "Product Manager";
+  if (role === "super_admin") {
+    dashboardHref = "/super-admin";
+    dashboardLabel = "Super Admin";
   } else if (role === "admin") {
     dashboardHref = "/admin";
     dashboardLabel = "Admin";
-  } else if (role === "super_admin") {
-    dashboardHref = "/super-admin";
-    dashboardLabel = "Super Admin";
+  } else if (role === "product_manager") {
+    dashboardHref = "/admin/products";
+    dashboardLabel = "Product Manager";
+  } else if (hasVendorAccess) {
+    dashboardHref = "/vendor";
+    dashboardLabel = "Vendor";
   }
 
   let orders = null;
@@ -48,6 +54,7 @@ const Header = async () => {
           <MobileMenu
             dashboardHref={dashboardHref}
             dashboardLabel={dashboardLabel}
+            vendorDashboardHref={hasVendorAccess ? "/vendor" : null}
           />
           <Logo />
         </div>
@@ -83,6 +90,7 @@ const Header = async () => {
                 <CustomUserButton
                   dashboardHref={dashboardHref}
                   dashboardLabel={dashboardLabel}
+                  vendorDashboardHref={hasVendorAccess ? "/vendor" : null}
                 />
               </>
             ) : (

@@ -48,7 +48,7 @@ export default async function SuperAdminUserDetailPage({
     notFound();
   }
 
-  const { user, activeSessionsCount, orders, totalSpend, vendor } = detail;
+  const { user, activeSessionsCount, orders, totalSpend, vendor, vendorCapabilityStatus } = detail;
 
   const fullName = [user.firstName, user.lastName].filter(Boolean).join(" ") || "User";
   const initial = (user.firstName?.[0] || user.username?.[0] || user.email[0] || "U").toUpperCase();
@@ -227,7 +227,11 @@ export default async function SuperAdminUserDetailPage({
       {/* Interactive Super Admin Governance & Controls */}
       <section className="space-y-3">
         <h3 className="text-base font-bold text-slate-900">Account Governance & Authority Controls</h3>
-        <SuperAdminUserControl user={user} activeSessionsCount={activeSessionsCount} />
+        <SuperAdminUserControl
+          user={user}
+          activeSessionsCount={activeSessionsCount}
+          vendorCapabilityStatus={vendorCapabilityStatus}
+        />
       </section>
 
       {/* Orders and Purchasing History */}

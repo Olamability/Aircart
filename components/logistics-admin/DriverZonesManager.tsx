@@ -119,7 +119,11 @@ export default function DriverZonesManager() {
   }, [getToken, isLoaded, isSignedIn]);
 
   useEffect(() => {
-    void loadData();
+    const timeout = window.setTimeout(() => {
+      void loadData();
+    }, 0);
+
+    return () => window.clearTimeout(timeout);
   }, [loadData]);
 
   const filteredDrivers = useMemo(() => {

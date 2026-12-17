@@ -13,29 +13,408 @@ import {
   ShieldCheck,
   ShieldAlert,
   CheckCircle2,
-  Clock,
   Ban,
   RefreshCcw,
   ArrowRight,
+  ArrowUpRight,
+  ChevronRight,
   Activity,
   CreditCard,
   Webhook,
   Sliders,
   UserCheck,
   Radio,
-  Boxes,
+  Banknote,
+  Landmark,
+  PiggyBank,
   HelpCircle,
+  type LucideIcon,
 } from "lucide-react";
 
 import { getUserRole, getClerkUserMetrics } from "@/lib/roles";
 import { requirePermission } from "@/lib/guards";
 import { permissions } from "@/lib/permissions";
 import { getSuperAdminDashboardMetrics } from "@/sanity/queries/adminQueries";
-import DashboardHeader from "@/components/dashboard/DashboardHeader";
-import StatsCard from "@/components/dashboard/StatsCard";
-import StatusBadge from "@/components/dashboard/StatusBadge";
 
 export const dynamic = "force-dynamic";
+
+/* -------------------------------------------------------------------------- */
+/*  Constants & helpers                                                       */
+/* -------------------------------------------------------------------------- */
+
+const TAKE_RATE = 5; // standard platform take rate (%)
+
+const focusRing =
+  "outline-none focus-visible:ring-2 focus-visible:ring-[#3B9C3C]/50 focus-visible:ring-offset-2";
+
+const naira = (n?: number | null) => `₦${(n ?? 0).toLocaleString("en-NG")}`;
+
+const pct = (part: number, total: number) =>
+  total > 0 ? (part / total) * 100 : 0;
+
+type Tone =
+  "neutral" | "green" | "amber" | "rose" | "sky" | "indigo" | "orange";
+
+const tones: Record<
+  Tone,
+  { box: string; label: string; value: string; hint: string }
+> = {
+  neutral: {
+    box: "border-slate-200 bg-slate-50/70 hover:border-slate-300",
+    label: "text-slate-500",
+    value: "text-slate-900",
+    hint: "text-slate-500",
+  },
+  green: {
+    box: "border-emerald-100 bg-emerald-50/50 hover:border-emerald-300",
+    label: "text-emerald-800",
+    value: "text-emerald-950",
+    hint: "text-emerald-700",
+  },
+  amber: {
+    box: "border-amber-100 bg-amber-50/50 hover:border-amber-300",
+    label: "text-amber-800",
+    value: "text-amber-950",
+    hint: "text-amber-700",
+  },
+  rose: {
+    box: "border-rose-100 bg-rose-50/50 hover:border-rose-300",
+    label: "text-rose-800",
+    value: "text-rose-950",
+    hint: "text-rose-700",
+  },
+  sky: {
+    box: "border-sky-100 bg-sky-50/50 hover:border-sky-300",
+    label: "text-sky-800",
+    value: "text-sky-950",
+    hint: "text-sky-700",
+  },
+  indigo: {
+    box: "border-indigo-100 bg-indigo-50/50 hover:border-indigo-300",
+    label: "text-indigo-800",
+    value: "text-indigo-950",
+    hint: "text-indigo-700",
+  },
+  orange: {
+    box: "border-orange-100 bg-orange-50/50 hover:border-orange-300",
+    label: "text-orange-800",
+    value: "text-orange-950",
+    hint: "text-orange-700",
+  },
+};
+
+/* -------------------------------------------------------------------------- */
+/*  Building blocks                                                           */
+/* -------------------------------------------------------------------------- */
+
+const Panel = ({
+  title,
+  subtitle,
+  icon: Icon,
+  iconClass,
+  href,
+  linkLabel = "View all",
+  children,
+  className = "",
+}: {
+  title: string;
+  subtitle?: string;
+  icon?: LucideIcon;
+  iconClass?: string;
+  href?: string;
+  linkLabel?: string;
+  children: React.ReactNode;
+  className?: string;
+}) => (
+  <section
+    className={`flex min-w-0 flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white ${className}`}
+  >
+    <header className="flex items-center justify-between gap-3 border-b border-slate-100 px-4 py-3.5 sm:px-5">
+      <div className="flex min-w-0 items-center gap-3">
+        {Icon && (
+          <div
+            className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${
+              iconClass ?? "bg-slate-100 text-slate-600"
+            }`}
+          >
+            <Icon className="h-4 w-4" />
+          </div>
+        )}
+        <div className="min-w-0">
+          <h3 className="truncate text-sm font-semibold text-slate-900">
+            {title}
+          </h3>
+          {subtitle && (
+            <p className="truncate text-xs text-slate-500">{subtitle}</p>
+          )}
+        </div>
+      </div>
+
+      {href && (
+        <Link
+          href={href}
+          className={`group inline-flex shrink-0 items-center gap-1 rounded-md px-1 text-xs font-semibold text-[#063C28] transition-colors hover:text-[#3B9C3C] ${focusRing}`}
+        >
+          {linkLabel}
+          <ArrowRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5 motion-reduce:transition-none" />
+        </Link>
+      )}
+    </header>
+
+    <div className="flex-1 space-y-4 p-4 sm:p-5">{children}</div>
+  </section>
+);
+
+const StatTile = ({
+  label,
+  value,
+  hint,
+  href,
+  tone = "neutral",
+}: {
+  label: string;
+  value: React.ReactNode;
+  hint?: string;
+  href: string;
+  tone?: Tone;
+}) => {
+  const t = tones[tone];
+  return (
+    <Link
+      href={href}
+      className={`group flex min-w-0 flex-col rounded-xl border p-3 transition-colors ${t.box} ${focusRing}`}
+    >
+      <p className={`truncate text-xs font-medium ${t.label}`}>{label}</p>
+      <p
+        className={`mt-1.5 text-xl font-semibold tabular-nums tracking-tight sm:text-2xl ${t.value}`}
+      >
+        {value}
+      </p>
+      {hint && <p className={`mt-0.5 truncate text-xs ${t.hint}`}>{hint}</p>}
+    </Link>
+  );
+};
+
+type Segment = { label: string; value: number; bar: string };
+
+/** Stacked proportional bar with a legend. Pure CSS, server-rendered. */
+const StackedBar = ({
+  segments,
+  emptyLabel = "No data yet",
+}: {
+  segments: Segment[];
+  emptyLabel?: string;
+}) => {
+  const total = segments.reduce((sum, s) => sum + s.value, 0);
+  const summary = segments.map((s) => `${s.label} ${s.value}`).join(", ");
+
+  return (
+    <div>
+      <div
+        role="img"
+        aria-label={total > 0 ? summary : emptyLabel}
+        className="flex h-2.5 w-full gap-0.5 overflow-hidden rounded-full bg-slate-100"
+      >
+        {total > 0 &&
+          segments
+            .filter((s) => s.value > 0)
+            .map((s) => (
+              <div
+                key={s.label}
+                className={`h-full min-w-1 first:rounded-l-full last:rounded-r-full ${s.bar}`}
+                style={{ width: `${pct(s.value, total)}%` }}
+              />
+            ))}
+      </div>
+
+      {total === 0 ? (
+        <p className="mt-2 text-xs text-slate-400">{emptyLabel}</p>
+      ) : (
+        <ul className="mt-3 flex flex-wrap gap-x-4 gap-y-1.5">
+          {segments.map((s) => (
+            <li
+              key={s.label}
+              className="flex items-center gap-1.5 text-xs text-slate-600"
+            >
+              <span
+                aria-hidden="true"
+                className={`h-2 w-2 shrink-0 rounded-full ${s.bar}`}
+              />
+              {s.label}
+              <span className="font-semibold tabular-nums text-slate-900">
+                {s.value.toLocaleString()}
+              </span>
+              <span className="tabular-nums text-slate-400">
+                {pct(s.value, total).toFixed(0)}%
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+};
+
+/** Horizontal bar rows (used for the order pipeline). */
+const BarRows = ({
+  rows,
+  total,
+}: {
+  rows: { label: string; value: number; bar: string; href: string }[];
+  total: number;
+}) => (
+  <ul className="space-y-1">
+    {rows.map((row) => (
+      <li key={row.label}>
+        <Link
+          href={row.href}
+          className={`group block rounded-lg px-2 py-2 transition-colors hover:bg-slate-50 ${focusRing}`}
+        >
+          <div className="flex items-center justify-between gap-3 text-sm">
+            <span className="font-medium text-slate-700">{row.label}</span>
+            <span className="flex items-baseline gap-2 tabular-nums">
+              <span className="font-semibold text-slate-900">
+                {row.value.toLocaleString()}
+              </span>
+              <span className="w-9 text-right text-xs text-slate-400">
+                {pct(row.value, total).toFixed(0)}%
+              </span>
+            </span>
+          </div>
+          <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
+            <div
+              className={`h-full rounded-full ${row.bar}`}
+              style={{ width: `${pct(row.value, total)}%` }}
+            />
+          </div>
+        </Link>
+      </li>
+    ))}
+  </ul>
+);
+
+const MoneyCard = ({
+  title,
+  value,
+  caption,
+  href,
+  icon: Icon,
+  large = false,
+  brand = false,
+  className = "",
+}: {
+  title: string;
+  value: string;
+  caption: string;
+  href: string;
+  icon: LucideIcon;
+  large?: boolean;
+  brand?: boolean;
+  className?: string;
+}) => (
+  <Link
+    href={href}
+    className={`group relative flex min-w-0 flex-col justify-between overflow-hidden rounded-2xl border p-4 transition-colors sm:p-5 ${focusRing} ${
+      brand
+        ? "border-transparent bg-[#063C28] text-white hover:bg-[#0A4A33]"
+        : "border-slate-200 bg-white hover:border-emerald-300"
+    } ${className}`}
+  >
+    {brand && (
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute -right-10 -top-16 h-40 w-40 rounded-full bg-emerald-300/10 blur-2xl"
+      />
+    )}
+    <div className="relative flex items-start justify-between gap-3">
+      <div
+        className={`flex h-9 w-9 items-center justify-center rounded-lg ${
+          brand ? "bg-white/10 text-emerald-200" : "bg-slate-100 text-slate-600"
+        }`}
+      >
+        <Icon className="h-[18px] w-[18px]" />
+      </div>
+      <ArrowUpRight
+        aria-hidden="true"
+        className={`h-4 w-4 transition-transform group-hover:-translate-y-0.5 group-hover:translate-x-0.5 motion-reduce:transition-none ${
+          brand ? "text-white/40" : "text-slate-300"
+        }`}
+      />
+    </div>
+    <div className="relative mt-5 min-w-0">
+      <p
+        className={`text-sm font-medium ${
+          brand ? "text-emerald-100" : "text-slate-600"
+        }`}
+      >
+        {title}
+      </p>
+      <p
+        className={`mt-1 whitespace-nowrap font-semibold tabular-nums tracking-tight ${
+          large ? "text-3xl xl:text-4xl" : "text-2xl"
+        } ${brand ? "text-white" : "text-slate-900"}`}
+      >
+        {value}
+      </p>
+      <p
+        className={`mt-1.5 text-xs ${
+          brand ? "text-emerald-100/70" : "text-slate-500"
+        }`}
+      >
+        {caption}
+      </p>
+    </div>
+  </Link>
+);
+
+const AlertCard = ({
+  icon: Icon,
+  iconClass,
+  title,
+  body,
+  href,
+  linkLabel,
+  linkClass,
+  ok = false,
+}: {
+  icon: LucideIcon;
+  iconClass: string;
+  title: string;
+  body: string;
+  href: string;
+  linkLabel: string;
+  linkClass: string;
+  ok?: boolean;
+}) => (
+  <Link
+    href={href}
+    className={`group flex items-start gap-3 rounded-2xl border bg-white p-4 transition-colors sm:p-5 ${focusRing} ${
+      ok
+        ? "border-emerald-200 hover:border-emerald-300"
+        : "border-slate-200 hover:border-slate-300"
+    }`}
+  >
+    <div
+      className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${iconClass}`}
+    >
+      <Icon className="h-5 w-5" />
+    </div>
+    <div className="min-w-0 flex-1">
+      <h4 className="text-sm font-semibold text-slate-900">{title}</h4>
+      <p className="mt-1 text-xs leading-5 text-slate-500">{body}</p>
+      <span
+        className={`mt-2.5 inline-flex items-center gap-1 text-xs font-semibold ${linkClass}`}
+      >
+        {linkLabel}
+        <ArrowRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5 motion-reduce:transition-none" />
+      </span>
+    </div>
+  </Link>
+);
+
+/* -------------------------------------------------------------------------- */
+/*  Page                                                                      */
+/* -------------------------------------------------------------------------- */
 
 const SuperAdminDashboardPage = async () => {
   // Authorisation: server-side verification of Super Admin role and platform metrics permission.
@@ -158,7 +537,10 @@ const SuperAdminDashboardPage = async () => {
       detail: `Role: ${u.role}${u.banned ? " (Restricted)" : ""}`,
       status: u.role,
       timestamp: u.createdAt,
-      href: u.role === "super_admin" || u.role === "admin" ? "/super-admin/admins" : "/admin/customers",
+      href:
+        u.role === "super_admin" || u.role === "admin"
+          ? "/super-admin/admins"
+          : "/admin/customers",
     });
   }
 
@@ -170,819 +552,955 @@ const SuperAdminDashboardPage = async () => {
     (productStats.lowStock > 0 ? 1 : 0) +
     (alerts.failedOrders.length > 0 ? 1 : 0);
 
+  const attentionItems =
+    productStats.lowStock +
+    alerts.suspendedVendors.length +
+    alerts.failedOrders.length;
+
+  const allSourcesLive = sanityAvailable && clerkAvailable;
+
+  // Revenue split between merchants and platform
+  const splitBase = financials.platformCommission + financials.vendorEarnings;
+
+  const categoryMeta: Record<
+    ActivityItem["category"],
+    { icon: LucideIcon; cls: string; label: string }
+  > = {
+    order: {
+      icon: ShoppingBag,
+      cls: "bg-violet-50 text-violet-700",
+      label: "Order",
+    },
+    vendor: { icon: Store, cls: "bg-amber-50 text-amber-700", label: "Vendor" },
+    product: {
+      icon: Package,
+      cls: "bg-emerald-50 text-emerald-700",
+      label: "Product",
+    },
+    payment: {
+      icon: CreditCard,
+      cls: "bg-sky-50 text-sky-700",
+      label: "Payment",
+    },
+    user: { icon: Users, cls: "bg-indigo-50 text-indigo-700", label: "User" },
+  };
+
+  const governance: {
+    title: string;
+    description: string;
+    href: string;
+    icon: LucideIcon;
+    iconClass: string;
+  }[] = [
+    {
+      title: "Platform metrics",
+      description: "Marketplace trends, category scale and GMV growth.",
+      href: "/super-admin/metrics",
+      icon: TrendingUp,
+      iconClass: "bg-emerald-50 text-emerald-700",
+    },
+    {
+      title: "Transaction fees",
+      description:
+        "Merchant fee schedules, the 5% take rate and payout thresholds.",
+      href: "/super-admin/fees",
+      icon: Percent,
+      iconClass: "bg-amber-50 text-amber-700",
+    },
+    {
+      title: "Admin management",
+      description: "Platform staff accounts and authorisation audit trails.",
+      href: "/super-admin/admins",
+      icon: UserCheck,
+      iconClass: "bg-violet-50 text-violet-700",
+    },
+    {
+      title: "Role delegation",
+      description:
+        "Customer, Vendor, Product Manager, Admin and Super Admin tiers.",
+      href: "/super-admin/roles",
+      icon: ShieldAlert,
+      iconClass: "bg-sky-50 text-sky-700",
+    },
+    {
+      title: "Global webhooks",
+      description: "Stripe, Paystack and Sanity listeners with event logs.",
+      href: "/super-admin/webhooks",
+      icon: Webhook,
+      iconClass: "bg-teal-50 text-teal-700",
+    },
+    {
+      title: "System settings",
+      description:
+        "Maintenance flags, registration toggles and security policies.",
+      href: "/super-admin/settings",
+      icon: Sliders,
+      iconClass: "bg-rose-50 text-rose-700",
+    },
+  ];
+
   return (
-    <div className="space-y-8 pb-16">
-      {/* 1. Header */}
-      <DashboardHeader
-        title="Super Admin Platform Console"
-        description="Global marketplace operational telemetry, financial settlements, catalog inventory, and multi-tier governance."
-      >
-        <div className="flex flex-wrap items-center gap-2">
-          <Link
-            href="/super-admin/webhooks"
-            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 shadow-xs hover:bg-slate-50 transition"
-          >
-            <Webhook className="h-3.5 w-3.5 text-teal-600" />
-            Webhooks
-          </Link>
-          <Link
-            href="/super-admin/fees"
-            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 shadow-xs hover:bg-slate-50 transition"
-          >
-            <Percent className="h-3.5 w-3.5 text-amber-600" />
-            Take Rate (5.0%)
-          </Link>
-          <Link
-            href="/super-admin"
-            className="inline-flex items-center gap-1.5 rounded-xl bg-shop-dark-green px-4 py-2 text-xs font-semibold text-white shadow-xs hover:bg-shop-light-green transition"
-          >
-            <RefreshCcw className="h-3.5 w-3.5" />
-            Refresh Telemetry
-          </Link>
-        </div>
-      </DashboardHeader>
-
-      {/* 2. Platform Command Center Identity Strip */}
-      <div className="relative overflow-hidden rounded-2xl border border-purple-900/10 bg-gradient-to-br from-[#1E1B4B] via-[#2E1065] to-purple-950 p-5 text-white shadow-sm sm:p-6">
+    <div className="space-y-6 pb-16 sm:space-y-8">
+      {/* ------------------------------------------------------------------ */}
+      {/* 1. Hero                                                             */}
+      {/* ------------------------------------------------------------------ */}
+      <section className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-[#1E1B4B] via-[#2E1065] to-[#1E1B4B] px-5 py-7 text-white sm:px-8 sm:py-9">
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute -right-12 -top-20 h-56 w-56 rounded-full border-[28px] border-white/[0.04]"
+          className="pointer-events-none absolute inset-0 opacity-60"
+          style={{
+            backgroundImage:
+              "radial-gradient(rgba(255,255,255,0.13) 1px, transparent 1px)",
+            backgroundSize: "22px 22px",
+            maskImage: "linear-gradient(to left, black 0%, transparent 70%)",
+            WebkitMaskImage:
+              "linear-gradient(to left, black 0%, transparent 70%)",
+          }}
         />
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute -bottom-20 right-32 h-40 w-40 rounded-full bg-purple-500/[0.06] blur-2xl"
+          className="pointer-events-none absolute -right-24 -top-32 h-80 w-80 rounded-full bg-violet-400/20 blur-3xl"
         />
 
-        <div className="relative flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex items-center gap-3.5">
-            <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border border-white/20 bg-white/10 text-white backdrop-blur-xs">
-              <ShieldAlert className="h-6 w-6 text-purple-200" />
-            </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <p className="text-xs font-semibold uppercase tracking-[0.18em] text-purple-200">
-                  Spaazr Central Oversight
-                </p>
-                <span className="rounded-full bg-purple-400/20 px-2 py-0.5 text-[10px] font-bold text-purple-100 border border-purple-300/30">
-                  Root Authority
-                </span>
-              </div>
-              <h2 className="mt-1 text-lg font-bold tracking-tight text-white sm:text-xl">
-                Global Marketplace Command Centre
-              </h2>
-              <p className="mt-0.5 text-xs text-purple-200/80 sm:text-sm">
-                Continuous operational monitoring across Clerk identity, Sanity CMS catalog, and Stripe gateways.
+        <div className="relative flex flex-col gap-7 xl:flex-row xl:items-end xl:justify-between">
+          <div className="max-w-2xl">
+            <div className="flex flex-wrap items-center gap-2">
+              <p className="text-sm font-medium text-violet-200">
+                Spaazr central oversight
               </p>
+              <span className="rounded-full bg-white/10 px-2.5 py-0.5 text-xs font-semibold text-violet-100 ring-1 ring-inset ring-white/20">
+                Root authority
+              </span>
+            </div>
+
+            <h1 className="mt-2 text-3xl font-semibold tracking-tight sm:text-4xl">
+              Super Admin console
+            </h1>
+            <p className="mt-3 text-sm leading-6 text-violet-100/80 sm:text-base">
+              Marketplace operations, financial settlements, catalog inventory
+              and governance across Clerk, Sanity and your payment gateways.
+            </p>
+
+            <div className="mt-5 flex flex-wrap items-center gap-2">
+              <span className="inline-flex items-center gap-2 rounded-full bg-white/10 py-1.5 pl-2.5 pr-3.5 text-xs font-medium ring-1 ring-inset ring-white/15">
+                <span className="relative flex h-2 w-2">
+                  <span
+                    className={`absolute inline-flex h-full w-full rounded-full opacity-60 motion-safe:animate-ping ${
+                      allSourcesLive ? "bg-emerald-400" : "bg-amber-300"
+                    }`}
+                  />
+                  <span
+                    className={`relative inline-flex h-2 w-2 rounded-full ${
+                      allSourcesLive ? "bg-emerald-400" : "bg-amber-300"
+                    }`}
+                  />
+                </span>
+                {allSourcesLive ? "All data sources live" : "Partial data"}
+              </span>
+
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-white/10 px-3.5 py-1.5 text-xs font-medium text-violet-100 ring-1 ring-inset ring-white/15">
+                Take rate
+                <span className="font-semibold text-white">
+                  {TAKE_RATE.toFixed(1)}%
+                </span>
+              </span>
+
+              {attentionItems > 0 && (
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-300/15 px-3.5 py-1.5 text-xs font-medium text-amber-100 ring-1 ring-inset ring-amber-200/30">
+                  <AlertTriangle className="h-3.5 w-3.5" />
+                  {attentionItems} item{attentionItems === 1 ? "" : "s"} need
+                  attention
+                </span>
+              )}
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="flex items-center gap-2 rounded-full border border-white/15 bg-white/10 px-3.5 py-1.5 backdrop-blur-xs">
-              <span className="relative flex h-2 w-2">
-                <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-60" />
-                <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-400" />
-              </span>
-              <span className="text-xs font-semibold text-emerald-100">
-                Backend Live
-              </span>
-            </div>
-            <div className="rounded-full border border-white/15 bg-white/10 px-3 py-1.5 text-xs font-medium text-purple-200">
-              Take Rate: <span className="font-bold text-white">5.0%</span>
-            </div>
+          <div className="flex w-full flex-col gap-2.5 sm:w-auto sm:flex-row sm:flex-wrap xl:justify-end">
+            <Link
+              href="/super-admin"
+              className={`inline-flex items-center justify-center gap-2 rounded-xl bg-white px-5 py-3 text-sm font-semibold text-[#2E1065] shadow-sm transition-colors hover:bg-violet-50 focus-visible:ring-white/70 focus-visible:ring-offset-[#2E1065] ${focusRing}`}
+            >
+              <RefreshCcw className="h-4 w-4" />
+              Refresh data
+            </Link>
+            <Link
+              href="/super-admin/fees"
+              className={`inline-flex items-center justify-center gap-2 rounded-xl bg-white/10 px-5 py-3 text-sm font-semibold text-white ring-1 ring-inset ring-white/20 transition-colors hover:bg-white/15 focus-visible:ring-white/70 focus-visible:ring-offset-[#2E1065] ${focusRing}`}
+            >
+              <Percent className="h-4 w-4 text-amber-300" />
+              Take rate
+            </Link>
+            <Link
+              href="/super-admin/webhooks"
+              className={`inline-flex items-center justify-center gap-2 rounded-xl bg-white/10 px-5 py-3 text-sm font-semibold text-white ring-1 ring-inset ring-white/20 transition-colors hover:bg-white/15 focus-visible:ring-white/70 focus-visible:ring-offset-[#2E1065] ${focusRing}`}
+            >
+              <Webhook className="h-4 w-4 text-teal-300" />
+              Webhooks
+            </Link>
           </div>
         </div>
-      </div>
+      </section>
 
-      {/* Backend Integration Warnings (if partial query failure occurs) */}
-      {(!sanityAvailable || !clerkAvailable) && (
-        <div className="space-y-2">
+      {/* Backend integration warnings */}
+      {!allSourcesLive && (
+        <div className="space-y-2" role="status">
           {!sanityAvailable && (
-            <div className="flex items-center gap-3 rounded-xl border border-rose-300 bg-rose-50 p-4 text-xs text-rose-800">
-              <AlertTriangle className="h-5 w-5 shrink-0 text-rose-600" />
-              <div>
-                <p className="font-bold">Sanity Content Query Warning</p>
-                <p className="text-rose-700">{sanityError || "Sanity live data temporarily unavailable."}</p>
+            <div className="flex items-start gap-3 rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm">
+              <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-rose-600" />
+              <div className="min-w-0">
+                <p className="font-semibold text-rose-900">
+                  Sanity data is unavailable
+                </p>
+                <p className="mt-0.5 break-words text-xs leading-5 text-rose-700">
+                  {sanityError ||
+                    "Live catalog and order data is temporarily unavailable."}
+                </p>
               </div>
             </div>
           )}
           {!clerkAvailable && (
-            <div className="flex items-center gap-3 rounded-xl border border-amber-300 bg-amber-50 p-4 text-xs text-amber-800">
-              <AlertTriangle className="h-5 w-5 shrink-0 text-amber-600" />
-              <div>
-                <p className="font-bold">Clerk User Identity Warning</p>
-                <p className="text-amber-700">{clerkError || "Clerk identity records temporarily unavailable."}</p>
+            <div className="flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm">
+              <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-amber-600" />
+              <div className="min-w-0">
+                <p className="font-semibold text-amber-900">
+                  Clerk user data is unavailable
+                </p>
+                <p className="mt-0.5 break-words text-xs leading-5 text-amber-700">
+                  {clerkError ||
+                    "User identity records are temporarily unavailable."}
+                </p>
               </div>
             </div>
           )}
         </div>
       )}
 
-      {/* 3. Section E: Sales, Revenue & Financial Position */}
-      <section className="space-y-4">
-        <div className="flex flex-col gap-1 sm:flex-row sm:items-end sm:justify-between">
-          <div>
+      {/* ------------------------------------------------------------------ */}
+      {/* 2. Financial position                                               */}
+      {/* ------------------------------------------------------------------ */}
+      <section aria-labelledby="financial-heading" className="space-y-4">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+          <div className="min-w-0">
             <div className="flex items-center gap-2">
               <Wallet className="h-4 w-4 text-emerald-600" />
-              <h3 className="text-base font-bold text-slate-900">
-                Financial Position & Sales Volume
-              </h3>
+              <h2
+                id="financial-heading"
+                className="text-lg font-semibold tracking-tight text-slate-900 sm:text-xl"
+              >
+                Financial position and sales volume
+              </h2>
             </div>
-            <p className="mt-0.5 text-xs text-slate-500">
-              Authoritative transaction totals and platform fee take from persisted paid and fulfilled orders.
+            <p className="mt-1 max-w-2xl text-sm leading-6 text-slate-500">
+              Transaction totals and platform fees from paid and fulfilled
+              orders.
             </p>
           </div>
-          <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+          <span className="inline-flex w-fit items-center gap-1.5 rounded-full border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-600">
+            <span
+              aria-hidden="true"
+              className="h-1.5 w-1.5 rounded-full bg-emerald-500"
+            />
             Currency: NGN (₦)
           </span>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
-          <Link href="/admin/orders" className="block transition group">
-            <StatsCard
-              title="Gross Merchandise Value"
-              value={`₦${financials.gmv.toLocaleString()}`}
-              icon={TrendingUp}
-              color="green"
-              description="Completed & paid orders"
-            />
-          </Link>
-
-          <Link href="/admin/transactions?status=paid" className="block transition group">
-            <StatsCard
-              title="Collected Revenue"
-              value={`₦${financials.collectedRevenue.toLocaleString()}`}
-              icon={CreditCard}
-              color="blue"
-              description="Confirmed gateway capture"
-            />
-          </Link>
-
-          <Link href="/super-admin/fees" className="block transition group">
-            <StatsCard
-              title="Platform Commission"
-              value={`₦${financials.platformCommission.toLocaleString()}`}
-              icon={Percent}
-              color="purple"
-              description="5.0% standard take rate"
-            />
-          </Link>
-
-          <Link href="/super-admin/fees" className="block transition group">
-            <StatsCard
-              title="Net Platform Revenue"
-              value={`₦${financials.netPlatformRevenue.toLocaleString()}`}
-              icon={ShieldCheck}
-              color="green"
-              description="Retained platform fees"
-            />
-          </Link>
-
-          <Link href="/admin/vendors" className="block transition group">
-            <StatsCard
-              title="Vendor Net Earnings"
-              value={`₦${financials.vendorEarnings.toLocaleString()}`}
-              icon={Store}
-              color="amber"
-              description="Payable merchant settlements"
-            />
-          </Link>
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-6 sm:gap-4">
+          <MoneyCard
+            title="Gross merchandise value"
+            value={naira(financials.gmv)}
+            caption="Completed and paid orders"
+            href="/admin/orders"
+            icon={Landmark}
+            large
+            className="sm:col-span-3"
+          />
+          <MoneyCard
+            title="Collected revenue"
+            value={naira(financials.collectedRevenue)}
+            caption="Confirmed gateway capture"
+            href="/admin/transactions?status=paid"
+            icon={Banknote}
+            large
+            className="sm:col-span-3"
+          />
+          <MoneyCard
+            title="Platform commission"
+            value={naira(financials.platformCommission)}
+            caption={`${TAKE_RATE.toFixed(1)}% standard take rate`}
+            href="/super-admin/fees"
+            icon={Percent}
+            className="sm:col-span-2"
+          />
+          <MoneyCard
+            title="Net platform revenue"
+            value={naira(financials.netPlatformRevenue)}
+            caption="Retained platform fees"
+            href="/super-admin/fees"
+            icon={PiggyBank}
+            brand
+            className="sm:col-span-2"
+          />
+          <MoneyCard
+            title="Vendor net earnings"
+            value={naira(financials.vendorEarnings)}
+            caption="Payable merchant settlements"
+            href="/admin/vendors"
+            icon={Store}
+            className="sm:col-span-2"
+          />
         </div>
+
+        {splitBase > 0 && (
+          <div className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5">
+            <div className="flex flex-col gap-1 sm:flex-row sm:items-baseline sm:justify-between">
+              <h3 className="text-sm font-semibold text-slate-900">
+                Where sales revenue goes
+              </h3>
+              <p className="text-xs text-slate-500">
+                Share of {naira(splitBase)} in sales
+              </p>
+            </div>
+            <div className="mt-4">
+              <StackedBar
+                segments={[
+                  {
+                    label: `Merchants ${naira(financials.vendorEarnings)}`,
+                    value: financials.vendorEarnings,
+                    bar: "bg-[#063C28]",
+                  },
+                  {
+                    label: `Platform ${naira(financials.platformCommission)}`,
+                    value: financials.platformCommission,
+                    bar: "bg-[#F28C28]",
+                  },
+                ]}
+              />
+            </div>
+          </div>
+        )}
       </section>
 
-      {/* 4. Operational Attention & Alerts (Section 3.H & 3.J) */}
+      {/* ------------------------------------------------------------------ */}
+      {/* 3. Operational attention                                            */}
+      {/* ------------------------------------------------------------------ */}
       {(totalAlertsCount > 0 || alerts.criticalLowStock.length > 0) && (
-        <section className="space-y-3">
+        <section aria-labelledby="attention-heading" className="space-y-3">
           <div className="flex items-center gap-2">
             <Activity className="h-4 w-4 text-rose-600" />
-            <h3 className="text-sm font-bold text-slate-900">
-              Operational Attention Required
-            </h3>
-            <span className="rounded-full bg-rose-50 px-2.5 py-0.5 text-[10px] font-bold text-rose-700 border border-rose-200">
-              {productStats.lowStock + alerts.suspendedVendors.length + alerts.failedOrders.length} item{productStats.lowStock + alerts.suspendedVendors.length + alerts.failedOrders.length === 1 ? "" : "s"}
+            <h2
+              id="attention-heading"
+              className="text-base font-semibold text-slate-900"
+            >
+              Needs attention
+            </h2>
+            <span className="rounded-full bg-rose-50 px-2 py-0.5 text-xs font-semibold text-rose-700 ring-1 ring-inset ring-rose-200">
+              {attentionItems} item{attentionItems === 1 ? "" : "s"}
             </span>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            {/* Low inventory alert */}
-            <div className="rounded-2xl border border-rose-200 bg-gradient-to-br from-rose-50/90 to-white p-5 shadow-xs">
-              <div className="flex items-start gap-3">
-                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-rose-100 text-rose-700">
-                  <AlertTriangle className="h-5 w-5" />
-                </div>
-                <div className="min-w-0 flex-1">
-                  <h4 className="text-sm font-bold text-rose-950">
-                    {productStats.lowStock} Low Stock Product{productStats.lowStock === 1 ? "" : "s"}
-                  </h4>
-                  <p className="mt-1 text-xs text-rose-800/80 leading-relaxed">
-                    Inventory depleted to 5 units or below. Immediate merchant restock recommended.
-                  </p>
-                  <Link
-                    href="/admin/products"
-                    className="mt-3 inline-flex items-center gap-1 text-xs font-bold text-rose-900 hover:text-rose-700 transition"
-                  >
-                    View low stock items <ArrowRight className="h-3 w-3" />
-                  </Link>
-                </div>
-              </div>
-            </div>
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3 sm:gap-4">
+            <AlertCard
+              icon={AlertTriangle}
+              iconClass="bg-rose-100 text-rose-700"
+              title={`${productStats.lowStock} low stock product${
+                productStats.lowStock === 1 ? "" : "s"
+              }`}
+              body="Inventory is at 5 units or below. Ask merchants to restock."
+              href="/admin/products"
+              linkLabel="View low stock items"
+              linkClass="text-rose-800"
+            />
 
-            {/* Merchant compliance alert */}
-            <div className={`rounded-2xl border p-5 shadow-xs ${
-              alerts.suspendedVendors.length > 0
-                ? "border-amber-200 bg-gradient-to-br from-amber-50/90 to-white"
-                : "border-emerald-200 bg-gradient-to-br from-emerald-50/70 to-white"
-            }`}>
-              <div className="flex items-start gap-3">
-                <div className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${
-                  alerts.suspendedVendors.length > 0 ? "bg-amber-100 text-amber-700" : "bg-emerald-100 text-emerald-700"
-                }`}>
-                  {alerts.suspendedVendors.length > 0 ? <Ban className="h-5 w-5" /> : <CheckCircle2 className="h-5 w-5" />}
-                </div>
-                <div className="min-w-0 flex-1">
-                  <h4 className="text-sm font-bold text-slate-900">
-                    {vendorStats.suspended} Suspended Accounts
-                  </h4>
-                  <p className="mt-1 text-xs text-slate-600 leading-relaxed">
-                    {alerts.suspendedVendors.length > 0
-                      ? "Merchant storefronts currently restricted due to policy or verification audit."
-                      : "Zero vendor accounts suspended. All onboarded merchants in good standing."}
-                  </p>
-                  <Link
-                    href="/admin/compliance"
-                    className="mt-3 inline-flex items-center gap-1 text-xs font-bold text-slate-900 hover:text-shop-dark-green transition"
-                  >
-                    Compliance center <ArrowRight className="h-3 w-3" />
-                  </Link>
-                </div>
-              </div>
-            </div>
+            <AlertCard
+              icon={alerts.suspendedVendors.length > 0 ? Ban : CheckCircle2}
+              iconClass={
+                alerts.suspendedVendors.length > 0
+                  ? "bg-amber-100 text-amber-700"
+                  : "bg-emerald-100 text-emerald-700"
+              }
+              ok={alerts.suspendedVendors.length === 0}
+              title={`${vendorStats.suspended} suspended account${
+                vendorStats.suspended === 1 ? "" : "s"
+              }`}
+              body={
+                alerts.suspendedVendors.length > 0
+                  ? "These storefronts are restricted pending a policy or verification review."
+                  : "No vendor accounts are suspended. All merchants are in good standing."
+              }
+              href="/admin/compliance"
+              linkLabel="Open compliance centre"
+              linkClass="text-slate-800"
+            />
 
-            {/* Gateway & Webhook connectivity */}
-            <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
-              <div className="flex items-start gap-3">
-                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-teal-50 text-teal-700">
-                  <Radio className="h-5 w-5" />
-                </div>
-                <div className="min-w-0 flex-1">
-                  <h4 className="text-sm font-bold text-slate-900">
-                    Gateway & Infrastructure
-                  </h4>
-                  <p className="mt-1 text-xs text-slate-600 leading-relaxed">
-                    Stripe webhooks operational. Paystack direct gateway pending production secret connection.
-                  </p>
-                  <Link
-                    href="/super-admin/webhooks"
-                    className="mt-3 inline-flex items-center gap-1 text-xs font-bold text-teal-800 hover:text-teal-600 transition"
-                  >
-                    Inspect webhooks <ArrowRight className="h-3 w-3" />
-                  </Link>
-                </div>
-              </div>
-            </div>
+            <AlertCard
+              icon={Radio}
+              iconClass="bg-teal-50 text-teal-700"
+              title="Gateway and infrastructure"
+              body="Stripe webhooks are operational. The Paystack gateway is waiting for its production secret."
+              href="/super-admin/webhooks"
+              linkLabel="Inspect webhooks"
+              linkClass="text-teal-800"
+            />
           </div>
         </section>
       )}
 
-      {/* 5. Section A & B: User Identity & Vendor Lifecycle Breakdown */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        {/* User Ecosystem (Section 3.A) */}
-        <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs space-y-4">
-          <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-            <div className="flex items-center gap-2">
-              <Users className="h-4 w-4 text-purple-600" />
-              <h3 className="text-sm font-bold text-slate-900">User Identity & Roles</h3>
-            </div>
-            <Link
+      {/* ------------------------------------------------------------------ */}
+      {/* 4. Domain panels with charts                                        */}
+      {/* ------------------------------------------------------------------ */}
+      <div className="grid grid-cols-1 gap-4 sm:gap-6 xl:grid-cols-2">
+        {/* Users */}
+        <Panel
+          title="User identity and roles"
+          subtitle={`${activeUsers.toLocaleString()} of ${totalUsers.toLocaleString()} users active`}
+          icon={Users}
+          iconClass="bg-violet-50 text-violet-700"
+          href="/super-admin/users"
+          linkLabel="Manage users"
+        >
+          <StackedBar
+            segments={[
+              { label: "Customers", value: customers, bar: "bg-sky-500" },
+              { label: "Vendors", value: clerkVendors, bar: "bg-amber-400" },
+              { label: "Admins", value: administrators, bar: "bg-indigo-500" },
+              {
+                label: "Product managers",
+                value: productManagers,
+                bar: "bg-emerald-500",
+              },
+              {
+                label: "Super admins",
+                value: superAdmins,
+                bar: "bg-violet-600",
+              },
+            ]}
+          />
+
+          <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
+            <StatTile
+              label="Registered users"
+              value={totalUsers.toLocaleString()}
+              hint={`${activeUsers.toLocaleString()} active`}
               href="/super-admin/users"
-              className="text-xs font-semibold text-shop-dark-green hover:underline flex items-center gap-1"
-            >
-              User Management <ArrowRight className="h-3 w-3" />
-            </Link>
-          </div>
-
-          <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-            <Link href="/super-admin/users" className="rounded-xl border border-slate-100 bg-slate-50/60 p-3 hover:border-slate-300 transition">
-              <p className="text-[11px] font-medium text-slate-500">Registered Users</p>
-              <p className="mt-1 text-xl font-bold text-slate-900">{totalUsers}</p>
-              <span className="mt-0.5 inline-block text-[10px] text-emerald-600 font-medium">
-                {activeUsers} active
-              </span>
-            </Link>
-
-            <Link href="/admin/customers" className="rounded-xl border border-slate-100 bg-slate-50/60 p-3 hover:border-slate-300 transition">
-              <p className="text-[11px] font-medium text-slate-500">Customers</p>
-              <p className="mt-1 text-xl font-bold text-slate-900">{customers}</p>
-              <span className="mt-0.5 inline-block text-[10px] text-slate-400">Buyers</span>
-            </Link>
-
-            <Link href="/admin/vendors" className="rounded-xl border border-slate-100 bg-slate-50/60 p-3 hover:border-slate-300 transition">
-              <p className="text-[11px] font-medium text-slate-500">Vendors (Clerk)</p>
-              <p className="mt-1 text-xl font-bold text-slate-900">{clerkVendors}</p>
-              <span className="mt-0.5 inline-block text-[10px] text-slate-400">{vendorStats.approved} in Sanity</span>
-            </Link>
-
-            <Link href="/super-admin/admins" className="rounded-xl border border-slate-100 bg-slate-50/60 p-3 hover:border-slate-300 transition">
-              <p className="text-[11px] font-medium text-slate-500">Administrators</p>
-              <p className="mt-1 text-xl font-bold text-slate-900">{administrators}</p>
-              <span className="mt-0.5 inline-block text-[10px] text-slate-400">Staff roles</span>
-            </Link>
-
-            <Link href="/super-admin/roles" className="rounded-xl border border-slate-100 bg-slate-50/60 p-3 hover:border-slate-300 transition">
-              <p className="text-[11px] font-medium text-slate-500">Product Managers</p>
-              <p className="mt-1 text-xl font-bold text-slate-900">{productManagers}</p>
-              <span className="mt-0.5 inline-block text-[10px] text-slate-400">Catalog staff</span>
-            </Link>
-
-            <Link href="/super-admin/roles" className="rounded-xl border border-slate-100 bg-slate-50/60 p-3 hover:border-slate-300 transition">
-              <p className="text-[11px] font-medium text-slate-500">Super Admins</p>
-              <p className="mt-1 text-xl font-bold text-slate-900">{superAdmins}</p>
-              <span className="mt-0.5 inline-block text-[10px] text-purple-600 font-medium">Root tier</span>
-            </Link>
+            />
+            <StatTile
+              label="Customers"
+              value={customers.toLocaleString()}
+              hint="Buyers"
+              href="/admin/customers"
+              tone="sky"
+            />
+            <StatTile
+              label="Vendors (Clerk)"
+              value={clerkVendors.toLocaleString()}
+              hint={`${vendorStats.approved} in Sanity`}
+              href="/admin/vendors"
+              tone="amber"
+            />
+            <StatTile
+              label="Administrators"
+              value={administrators.toLocaleString()}
+              hint="Staff roles"
+              href="/super-admin/admins"
+              tone="indigo"
+            />
+            <StatTile
+              label="Product managers"
+              value={productManagers.toLocaleString()}
+              hint="Catalog staff"
+              href="/super-admin/roles"
+              tone="green"
+            />
+            <StatTile
+              label="Super admins"
+              value={superAdmins.toLocaleString()}
+              hint="Root tier"
+              href="/super-admin/roles"
+              tone="indigo"
+            />
           </div>
 
           {restrictedUsers > 0 && (
-            <p className="text-xs text-rose-600 font-medium pt-1">
-              Notice: {restrictedUsers} user account{restrictedUsers === 1 ? "" : "s"} locked or banned in Clerk.
+            <p className="flex items-center gap-2 rounded-lg bg-rose-50 px-3 py-2 text-xs font-medium text-rose-700">
+              <Ban className="h-3.5 w-3.5 shrink-0" />
+              {restrictedUsers} user account
+              {restrictedUsers === 1 ? " is" : "s are"} locked or banned in
+              Clerk.
             </p>
           )}
-        </div>
+        </Panel>
 
-        {/* Vendor Lifecycle Breakdown (Section 3.B) */}
-        <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs space-y-4">
-          <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-            <div className="flex items-center gap-2">
-              <Store className="h-4 w-4 text-amber-600" />
-              <h3 className="text-sm font-bold text-slate-900">Vendor Onboarding & Status</h3>
-            </div>
-            <Link
-              href="/admin/vendors"
-              className="text-xs font-semibold text-shop-dark-green hover:underline flex items-center gap-1"
-            >
-              All Vendors <ArrowRight className="h-3 w-3" />
-            </Link>
-          </div>
+        {/* Vendors */}
+        <Panel
+          title="Vendor onboarding and status"
+          subtitle={`${vendorStats.total.toLocaleString()} merchant records`}
+          icon={Store}
+          iconClass="bg-amber-50 text-amber-700"
+          href="/admin/vendors"
+          linkLabel="All vendors"
+        >
+          <StackedBar
+            segments={[
+              {
+                label: "Approved",
+                value: vendorStats.approved,
+                bar: "bg-emerald-500",
+              },
+              {
+                label: "Pending",
+                value: vendorStats.pending,
+                bar: "bg-amber-400",
+              },
+              {
+                label: "Suspended",
+                value: vendorStats.suspended,
+                bar: "bg-rose-500",
+              },
+              {
+                label: "Rejected",
+                value: vendorStats.rejected,
+                bar: "bg-slate-300",
+              },
+            ]}
+          />
 
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-            <Link
+          <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+            <StatTile
+              label="Approved"
+              value={vendorStats.approved}
+              hint="Live merchants"
               href="/admin/vendors?status=approved"
-              className="rounded-xl border border-emerald-100 bg-emerald-50/40 p-3 hover:border-emerald-300 transition"
-            >
-              <p className="text-[11px] font-medium text-emerald-800">Approved</p>
-              <p className="mt-1 text-xl font-bold text-emerald-950">{vendorStats.approved}</p>
-              <span className="mt-0.5 inline-block text-[10px] text-emerald-700">Live merchants</span>
-            </Link>
-
-            <Link
+              tone="green"
+            />
+            <StatTile
+              label="Pending review"
+              value={vendorStats.pending}
+              hint="Awaiting audit"
               href="/admin/approvals"
-              className="rounded-xl border border-amber-100 bg-amber-50/40 p-3 hover:border-amber-300 transition"
-            >
-              <p className="text-[11px] font-medium text-amber-800">Pending Review</p>
-              <p className="mt-1 text-xl font-bold text-amber-950">{vendorStats.pending}</p>
-              <span className="mt-0.5 inline-block text-[10px] text-amber-700">Awaiting audit</span>
-            </Link>
-
-            <Link
+              tone="amber"
+            />
+            <StatTile
+              label="Suspended"
+              value={vendorStats.suspended}
+              hint="Restricted"
               href="/admin/compliance"
-              className="rounded-xl border border-rose-100 bg-rose-50/40 p-3 hover:border-rose-300 transition"
-            >
-              <p className="text-[11px] font-medium text-rose-800">Suspended</p>
-              <p className="mt-1 text-xl font-bold text-rose-950">{vendorStats.suspended}</p>
-              <span className="mt-0.5 inline-block text-[10px] text-rose-700">Restricted</span>
-            </Link>
-
-            <Link
+              tone="rose"
+            />
+            <StatTile
+              label="Rejected"
+              value={vendorStats.rejected}
+              hint="Declined apps"
               href="/admin/vendors"
-              className="rounded-xl border border-slate-100 bg-slate-50/60 p-3 hover:border-slate-300 transition"
-            >
-              <p className="text-[11px] font-medium text-slate-600">Rejected</p>
-              <p className="mt-1 text-xl font-bold text-slate-900">{vendorStats.rejected}</p>
-              <span className="mt-0.5 inline-block text-[10px] text-slate-500">Declined apps</span>
-            </Link>
+            />
           </div>
 
-          <div className="pt-1 flex items-center justify-between text-xs text-slate-500">
-            <span>Total merchant documents: <strong className="text-slate-800">{vendorStats.total}</strong></span>
-            <Link href="/admin/approvals" className="font-semibold text-amber-700 hover:underline">
-              Open Approvals Queue →
-            </Link>
-          </div>
-        </div>
-      </div>
+          <Link
+            href="/admin/approvals"
+            className={`flex items-center justify-between rounded-lg bg-slate-50 px-3 py-2.5 text-xs font-semibold text-amber-800 transition-colors hover:bg-amber-50 ${focusRing}`}
+          >
+            Open approvals queue
+            <ChevronRight className="h-4 w-4" />
+          </Link>
+        </Panel>
 
-      {/* 6. Section C & D: Catalog Health & Order Fulfillment Pipeline */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        {/* Catalog & Inventory Statistics (Section 3.C & 3.H) */}
-        <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs space-y-4">
-          <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-            <div className="flex items-center gap-2">
-              <Package className="h-4 w-4 text-emerald-600" />
-              <h3 className="text-sm font-bold text-slate-900">Catalog & Inventory Health</h3>
+        {/* Catalog */}
+        <Panel
+          title="Catalog and inventory health"
+          subtitle={`${productStats.total.toLocaleString()} products`}
+          icon={Package}
+          iconClass="bg-emerald-50 text-emerald-700"
+          href="/admin/products"
+          linkLabel="Catalog"
+        >
+          <div className="space-y-4">
+            <div>
+              <p className="mb-2 text-xs font-medium text-slate-500">
+                Stock status
+              </p>
+              <StackedBar
+                segments={[
+                  {
+                    label: "Active",
+                    value: productStats.active,
+                    bar: "bg-emerald-500",
+                  },
+                  {
+                    label: "Low stock",
+                    value: productStats.lowStock,
+                    bar: "bg-amber-400",
+                  },
+                  {
+                    label: "Out of stock",
+                    value: productStats.outOfStock,
+                    bar: "bg-rose-500",
+                  },
+                ]}
+              />
             </div>
-            <Link
+            <div>
+              <p className="mb-2 text-xs font-medium text-slate-500">
+                Ownership
+              </p>
+              <StackedBar
+                segments={[
+                  {
+                    label: "Vendor owned",
+                    value: productStats.vendorOwned,
+                    bar: "bg-indigo-500",
+                  },
+                  {
+                    label: "Platform direct",
+                    value: productStats.platformOwned,
+                    bar: "bg-[#063C28]",
+                  },
+                ]}
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3">
+            <StatTile
+              label="Total products"
+              value={productStats.total}
+              hint="Catalog scale"
               href="/admin/products"
-              className="text-xs font-semibold text-shop-dark-green hover:underline flex items-center gap-1"
-            >
-              Catalog <ArrowRight className="h-3 w-3" />
-            </Link>
+            />
+            <StatTile
+              label="Active listings"
+              value={productStats.active}
+              hint="In stock and live"
+              href="/admin/products?status=available"
+              tone="green"
+            />
+            <StatTile
+              label="Low stock (≤5)"
+              value={productStats.lowStock}
+              hint="Near depletion"
+              href="/admin/products"
+              tone="rose"
+            />
           </div>
+        </Panel>
 
-          <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-            <Link href="/admin/products" className="rounded-xl border border-slate-100 bg-slate-50/60 p-3 hover:border-slate-300 transition">
-              <p className="text-[11px] font-medium text-slate-500">Total Products</p>
-              <p className="mt-1 text-xl font-bold text-slate-900">{productStats.total}</p>
-              <span className="mt-0.5 inline-block text-[10px] text-slate-500">Catalog scale</span>
-            </Link>
+        {/* Orders */}
+        <Panel
+          title="Order fulfilment pipeline"
+          subtitle={`${orderStats.total.toLocaleString()} orders all-time`}
+          icon={ShoppingBag}
+          iconClass="bg-violet-50 text-violet-700"
+          href="/admin/orders"
+          linkLabel="All orders"
+        >
+          <BarRows
+            total={orderStats.total}
+            rows={[
+              {
+                label: "Pending",
+                value: orderStats.pending,
+                bar: "bg-amber-400",
+                href: "/admin/orders?status=pending",
+              },
+              {
+                label: "Processing",
+                value: orderStats.processing,
+                bar: "bg-sky-500",
+                href: "/admin/orders?status=processing",
+              },
+              {
+                label: "Shipped",
+                value: orderStats.shipped,
+                bar: "bg-indigo-500",
+                href: "/admin/orders?status=shipped",
+              },
+              {
+                label: "Delivered",
+                value: orderStats.delivered,
+                bar: "bg-emerald-500",
+                href: "/admin/orders?status=delivered",
+              },
+              {
+                label: "Cancelled",
+                value: orderStats.cancelled,
+                bar: "bg-rose-500",
+                href: "/admin/orders?status=cancelled",
+              },
+            ]}
+          />
+        </Panel>
 
-            <Link href="/admin/products?status=available" className="rounded-xl border border-emerald-100 bg-emerald-50/30 p-3 hover:border-emerald-300 transition">
-              <p className="text-[11px] font-medium text-emerald-800">Active Listings</p>
-              <p className="mt-1 text-xl font-bold text-emerald-950">{productStats.active}</p>
-              <span className="mt-0.5 inline-block text-[10px] text-emerald-700">In stock & live</span>
-            </Link>
+        {/* Payments */}
+        <Panel
+          title="Payments and settlements"
+          subtitle="Primary gateway: Stripe Checkout"
+          icon={CreditCard}
+          iconClass="bg-emerald-50 text-emerald-700"
+          href="/admin/transactions"
+          linkLabel="Transactions"
+        >
+          <StackedBar
+            segments={[
+              {
+                label: "Paid",
+                value: paymentStats.paid,
+                bar: "bg-emerald-500",
+              },
+              {
+                label: "Pending",
+                value: paymentStats.pending,
+                bar: "bg-amber-400",
+              },
+              {
+                label: "Failed",
+                value: paymentStats.failed,
+                bar: "bg-rose-500",
+              },
+              {
+                label: "Refunded",
+                value: paymentStats.refunded,
+                bar: "bg-orange-400",
+              },
+            ]}
+          />
 
-            <Link href="/admin/products" className="rounded-xl border border-rose-100 bg-rose-50/30 p-3 hover:border-rose-300 transition">
-              <p className="text-[11px] font-medium text-rose-800">Low Stock (≤5)</p>
-              <p className="mt-1 text-xl font-bold text-rose-950">{productStats.lowStock}</p>
-              <span className="mt-0.5 inline-block text-[10px] text-rose-700">Near depletion</span>
-            </Link>
-
-            <Link href="/admin/products" className="rounded-xl border border-slate-100 bg-slate-50/60 p-3 hover:border-slate-300 transition">
-              <p className="text-[11px] font-medium text-slate-500">Out of Stock</p>
-              <p className="mt-1 text-xl font-bold text-slate-900">{productStats.outOfStock}</p>
-              <span className="mt-0.5 inline-block text-[10px] text-slate-500">Stock = 0</span>
-            </Link>
-
-            <Link href="/admin/products" className="rounded-xl border border-slate-100 bg-slate-50/60 p-3 hover:border-slate-300 transition">
-              <p className="text-[11px] font-medium text-slate-500">Vendor Owned</p>
-              <p className="mt-1 text-xl font-bold text-slate-900">{productStats.vendorOwned}</p>
-              <span className="mt-0.5 inline-block text-[10px] text-slate-500">Merchant items</span>
-            </Link>
-
-            <Link href="/admin/products" className="rounded-xl border border-slate-100 bg-slate-50/60 p-3 hover:border-slate-300 transition">
-              <p className="text-[11px] font-medium text-slate-500">Platform Direct</p>
-              <p className="mt-1 text-xl font-bold text-slate-900">{productStats.platformOwned}</p>
-              <span className="mt-0.5 inline-block text-[10px] text-slate-500">Spaazr direct</span>
-            </Link>
-          </div>
-        </div>
-
-        {/* Order Fulfillment Pipeline (Section 3.D) */}
-        <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs space-y-4">
-          <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-            <div className="flex items-center gap-2">
-              <ShoppingBag className="h-4 w-4 text-purple-600" />
-              <h3 className="text-sm font-bold text-slate-900">Order Fulfillment Pipeline</h3>
-            </div>
-            <Link
-              href="/admin/orders"
-              className="text-xs font-semibold text-shop-dark-green hover:underline flex items-center gap-1"
-            >
-              All Orders <ArrowRight className="h-3 w-3" />
-            </Link>
-          </div>
-
-          <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-            <Link href="/admin/orders" className="rounded-xl border border-slate-100 bg-slate-50/60 p-3 hover:border-slate-300 transition">
-              <p className="text-[11px] font-medium text-slate-500">Total Orders</p>
-              <p className="mt-1 text-xl font-bold text-slate-900">{orderStats.total}</p>
-              <span className="mt-0.5 inline-block text-[10px] text-slate-500">All-time volume</span>
-            </Link>
-
-            <Link href="/admin/orders?status=processing" className="rounded-xl border border-sky-100 bg-sky-50/30 p-3 hover:border-sky-300 transition">
-              <p className="text-[11px] font-medium text-sky-800">Processing</p>
-              <p className="mt-1 text-xl font-bold text-sky-950">{orderStats.processing}</p>
-              <span className="mt-0.5 inline-block text-[10px] text-sky-700">Awaiting dispatch</span>
-            </Link>
-
-            <Link href="/admin/orders?status=pending" className="rounded-xl border border-amber-100 bg-amber-50/30 p-3 hover:border-amber-300 transition">
-              <p className="text-[11px] font-medium text-amber-800">Pending</p>
-              <p className="mt-1 text-xl font-bold text-amber-950">{orderStats.pending}</p>
-              <span className="mt-0.5 inline-block text-[10px] text-amber-700">Unconfirmed</span>
-            </Link>
-
-            <Link href="/admin/orders?status=shipped" className="rounded-xl border border-indigo-100 bg-indigo-50/30 p-3 hover:border-indigo-300 transition">
-              <p className="text-[11px] font-medium text-indigo-800">Shipped / Transit</p>
-              <p className="mt-1 text-xl font-bold text-indigo-950">{orderStats.shipped}</p>
-              <span className="mt-0.5 inline-block text-[10px] text-indigo-700">In delivery</span>
-            </Link>
-
-            <Link href="/admin/orders?status=delivered" className="rounded-xl border border-emerald-100 bg-emerald-50/30 p-3 hover:border-emerald-300 transition">
-              <p className="text-[11px] font-medium text-emerald-800">Delivered</p>
-              <p className="mt-1 text-xl font-bold text-emerald-950">{orderStats.delivered}</p>
-              <span className="mt-0.5 inline-block text-[10px] text-emerald-700">Fulfilled</span>
-            </Link>
-
-            <Link href="/admin/orders?status=cancelled" className="rounded-xl border border-rose-100 bg-rose-50/30 p-3 hover:border-rose-300 transition">
-              <p className="text-[11px] font-medium text-rose-800">Cancelled</p>
-              <p className="mt-1 text-xl font-bold text-rose-950">{orderStats.cancelled}</p>
-              <span className="mt-0.5 inline-block text-[10px] text-rose-700">Voided</span>
-            </Link>
-          </div>
-        </div>
-      </div>
-
-      {/* 7. Section F & G: Payments, Refunds & Disputes Status */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        {/* Payment & Refund Statistics (Section 3.F) */}
-        <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs space-y-4">
-          <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-            <div className="flex items-center gap-2">
-              <CreditCard className="h-4 w-4 text-emerald-600" />
-              <h3 className="text-sm font-bold text-slate-900">Payment Gateways & Settlements</h3>
-            </div>
-            <Link
-              href="/admin/transactions"
-              className="text-xs font-semibold text-shop-dark-green hover:underline flex items-center gap-1"
-            >
-              Transactions <ArrowRight className="h-3 w-3" />
-            </Link>
-          </div>
-
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-            <Link
+          <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+            <StatTile
+              label="Paid"
+              value={paymentStats.paid}
+              hint="Settled"
               href="/admin/transactions?status=paid"
-              className="rounded-xl border border-emerald-100 bg-emerald-50/40 p-3 hover:border-emerald-300 transition"
-            >
-              <p className="text-[11px] font-medium text-emerald-800">Paid / Succeeded</p>
-              <p className="mt-1 text-xl font-bold text-emerald-950">{paymentStats.paid}</p>
-              <span className="mt-0.5 inline-block text-[10px] text-emerald-700">Settled</span>
-            </Link>
-
-            <Link
+              tone="green"
+            />
+            <StatTile
+              label="Pending"
+              value={paymentStats.pending}
+              hint="Awaiting auth"
               href="/admin/transactions?status=pending"
-              className="rounded-xl border border-amber-100 bg-amber-50/40 p-3 hover:border-amber-300 transition"
-            >
-              <p className="text-[11px] font-medium text-amber-800">Pending</p>
-              <p className="mt-1 text-xl font-bold text-amber-950">{paymentStats.pending}</p>
-              <span className="mt-0.5 inline-block text-[10px] text-amber-700">Awaiting auth</span>
-            </Link>
-
-            <Link
+              tone="amber"
+            />
+            <StatTile
+              label="Failed"
+              value={paymentStats.failed}
+              hint="Declined"
               href="/admin/transactions?status=failed"
-              className="rounded-xl border border-rose-100 bg-rose-50/40 p-3 hover:border-rose-300 transition"
-            >
-              <p className="text-[11px] font-medium text-rose-800">Failed</p>
-              <p className="mt-1 text-xl font-bold text-rose-950">{paymentStats.failed}</p>
-              <span className="mt-0.5 inline-block text-[10px] text-rose-700">Declined</span>
-            </Link>
-
-            <Link
+              tone="rose"
+            />
+            <StatTile
+              label="Refunded"
+              value={paymentStats.refunded}
+              hint={naira(paymentStats.refundedAmount)}
               href="/admin/transactions?status=refunded"
-              className="rounded-xl border border-orange-100 bg-orange-50/40 p-3 hover:border-orange-300 transition"
-            >
-              <p className="text-[11px] font-medium text-orange-800">Refunded</p>
-              <p className="mt-1 text-xl font-bold text-orange-950">{paymentStats.refunded}</p>
-              <span className="mt-0.5 inline-block text-[10px] text-orange-700">
-                ₦{paymentStats.refundedAmount.toLocaleString()}
-              </span>
-            </Link>
+              tone="orange"
+            />
           </div>
 
-          <div className="pt-1 flex items-center justify-between text-xs text-slate-500">
-            <span>Primary Gateway: <strong className="text-slate-800">Stripe Checkout</strong></span>
-            <span className="text-slate-400">Paystack: Pending connection</span>
-          </div>
-        </div>
+          <p className="text-xs text-slate-400">
+            Paystack is waiting for a production connection.
+          </p>
+        </Panel>
 
-        {/* Disputes & Claims Center (Section 3.G) */}
-        <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs space-y-4">
-          <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-            <div className="flex items-center gap-2">
-              <ShieldAlert className="h-4 w-4 text-purple-600" />
-              <h3 className="text-sm font-bold text-slate-900">Disputes & Complaints Center</h3>
-            </div>
+        {/* Disputes */}
+        <Panel
+          title="Disputes and complaints"
+          subtitle="Arbitration and buyer claims"
+          icon={ShieldAlert}
+          iconClass="bg-violet-50 text-violet-700"
+          href="/admin/disputes"
+          linkLabel="Arbitration hub"
+        >
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
             <Link
               href="/admin/disputes"
-              className="text-xs font-semibold text-shop-dark-green hover:underline flex items-center gap-1"
+              className={`rounded-xl border p-4 transition-colors ${focusRing} ${
+                disputeStats.openDisputes > 0
+                  ? "border-amber-100 bg-amber-50/50 hover:border-amber-300"
+                  : "border-slate-200 bg-slate-50/70 hover:border-slate-300"
+              }`}
             >
-              Arbitration Hub <ArrowRight className="h-3 w-3" />
+              <p className="text-xs font-medium text-slate-500">
+                Open arbitration claims
+              </p>
+              <p className="mt-1.5 text-3xl font-semibold tabular-nums text-slate-900">
+                {disputeStats.openDisputes}
+              </p>
+              <p
+                className={`mt-1 inline-flex items-center gap-1 text-xs font-medium ${
+                  disputeStats.openDisputes > 0
+                    ? "text-amber-700"
+                    : "text-emerald-600"
+                }`}
+              >
+                {disputeStats.openDisputes > 0 ? (
+                  "Awaiting resolution"
+                ) : (
+                  <>
+                    <CheckCircle2 className="h-3.5 w-3.5" /> No active disputes
+                  </>
+                )}
+              </p>
             </Link>
-          </div>
 
-          <div className="grid grid-cols-2 gap-3">
             <Link
               href="/admin/disputes"
-              className="rounded-xl border border-slate-100 bg-slate-50/60 p-4 hover:border-slate-300 transition"
+              className={`rounded-xl border p-4 transition-colors ${focusRing} ${
+                disputeStats.unresolvedComplaints > 0
+                  ? "border-amber-100 bg-amber-50/50 hover:border-amber-300"
+                  : "border-slate-200 bg-slate-50/70 hover:border-slate-300"
+              }`}
             >
-              <p className="text-xs font-medium text-slate-500">Open Arbitration Claims</p>
-              <p className="mt-1 text-2xl font-bold text-slate-900">{disputeStats.openDisputes}</p>
-              <span className="mt-1 inline-flex items-center gap-1 text-[11px] text-emerald-600 font-semibold">
-                <CheckCircle2 className="h-3.5 w-3.5" /> No active disputes
-              </span>
-            </Link>
-
-            <Link
-              href="/admin/disputes"
-              className="rounded-xl border border-slate-100 bg-slate-50/60 p-4 hover:border-slate-300 transition"
-            >
-              <p className="text-xs font-medium text-slate-500">Unresolved Buyer Complaints</p>
-              <p className="mt-1 text-2xl font-bold text-slate-900">{disputeStats.unresolvedComplaints}</p>
-              <span className="mt-1 inline-flex items-center gap-1 text-[11px] text-slate-400">
-                Clean customer queue
-              </span>
+              <p className="text-xs font-medium text-slate-500">
+                Unresolved buyer complaints
+              </p>
+              <p className="mt-1.5 text-3xl font-semibold tabular-nums text-slate-900">
+                {disputeStats.unresolvedComplaints}
+              </p>
+              <p
+                className={`mt-1 text-xs font-medium ${
+                  disputeStats.unresolvedComplaints > 0
+                    ? "text-amber-700"
+                    : "text-slate-400"
+                }`}
+              >
+                {disputeStats.unresolvedComplaints > 0
+                  ? "Needs a response"
+                  : "Customer queue is clear"}
+              </p>
             </Link>
           </div>
 
-          <div className="rounded-xl border border-slate-100 bg-slate-50/50 p-3 text-xs text-slate-500 flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <HelpCircle className="h-4 w-4 text-slate-400 shrink-0" />
-              <span>Dedicated dispute document schema awaiting separate implementation phase.</span>
-            </div>
-            <Link href="/admin/disputes" className="font-semibold text-shop-dark-green shrink-0 hover:underline">
-              Inspect Hub →
-            </Link>
+          <div className="flex items-start gap-2.5 rounded-lg bg-slate-50 p-3 text-xs leading-5 text-slate-500">
+            <HelpCircle className="mt-0.5 h-4 w-4 shrink-0 text-slate-400" />A
+            dedicated dispute document schema is still planned for a later
+            phase.
           </div>
-        </div>
+        </Panel>
       </div>
 
-      {/* 8. Section I: Live Recent Platform Activity Feed */}
-      <section className="space-y-4">
-        <div className="flex flex-col gap-1 sm:flex-row sm:items-end sm:justify-between">
-          <div>
-            <div className="flex items-center gap-2">
-              <Activity className="h-4 w-4 text-shop-dark-green" />
-              <h3 className="text-base font-bold text-slate-900">
-                Live Platform Operational Activity
-              </h3>
-            </div>
-            <p className="mt-0.5 text-xs text-slate-500">
-              Chronological log of verified marketplace events: orders, merchant registrations, catalog additions, and account signups.
-            </p>
-          </div>
-          <span className="text-[11px] font-medium text-slate-400">
-            {activities.length} recent platform events
-          </span>
-        </div>
-
-        <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs">
+      {/* ------------------------------------------------------------------ */}
+      {/* 5. Activity feed                                                    */}
+      {/* ------------------------------------------------------------------ */}
+      <Panel
+        title="Live platform activity"
+        subtitle={`${activities.length} recent events across orders, vendors, catalog, payments and signups`}
+        icon={Activity}
+        iconClass="bg-emerald-50 text-emerald-700"
+      >
+        <div className="-mx-4 -mb-4 sm:-mx-5 sm:-mb-5">
           {activities.length === 0 ? (
-            <div className="py-12 text-center text-sm text-slate-400">
-              No recent platform activity recorded yet.
+            <div className="px-6 py-12 text-center">
+              <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-full bg-slate-100 text-slate-400">
+                <Activity className="h-5 w-5" />
+              </div>
+              <p className="mt-3 text-sm font-semibold text-slate-800">
+                No activity yet
+              </p>
+              <p className="mt-1 text-xs text-slate-500">
+                New orders, vendors, products and signups will appear here.
+              </p>
             </div>
           ) : (
-            <div className="divide-y divide-slate-100">
+            <ul className="divide-y divide-slate-100 border-t border-slate-100">
               {activities.slice(0, 8).map((act) => {
-                const dateStr = new Date(act.timestamp).toLocaleDateString("en-US", {
-                  month: "short",
-                  day: "numeric",
-                  hour: "2-digit",
-                  minute: "2-digit",
-                });
-
-                const categoryColors: Record<ActivityItem["category"], string> = {
-                  order: "bg-purple-50 text-purple-700 border-purple-200",
-                  vendor: "bg-amber-50 text-amber-700 border-amber-200",
-                  product: "bg-emerald-50 text-shop-dark-green border-emerald-200",
-                  payment: "bg-sky-50 text-sky-700 border-sky-200",
-                  user: "bg-indigo-50 text-indigo-700 border-indigo-200",
-                };
+                const meta = categoryMeta[act.category];
+                const Icon = meta.icon;
+                const dateStr = new Date(act.timestamp).toLocaleDateString(
+                  "en-US",
+                  {
+                    month: "short",
+                    day: "numeric",
+                    hour: "2-digit",
+                    minute: "2-digit",
+                  },
+                );
 
                 return (
-                  <div
-                    key={act.id}
-                    className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-5 py-4 hover:bg-slate-50/75 transition"
-                  >
-                    <div className="flex items-center gap-3.5 min-w-0">
-                      <span
-                        className={`inline-flex shrink-0 items-center rounded-lg border px-2.5 py-1 text-[11px] font-bold uppercase tracking-wider ${
-                          categoryColors[act.category]
-                        }`}
+                  <li key={act.id}>
+                    <Link
+                      href={act.href}
+                      className={`group flex items-center gap-3 px-4 py-3.5 transition-colors hover:bg-slate-50 sm:px-5 ${focusRing}`}
+                    >
+                      <div
+                        className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full ${meta.cls}`}
                       >
-                        {act.category}
-                      </span>
-                      <div className="min-w-0">
-                        <p className="text-sm font-semibold text-slate-900 truncate">
+                        <Icon className="h-[18px] w-[18px]" />
+                      </div>
+
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-sm font-semibold text-slate-900">
                           {act.title}
                         </p>
-                        <p className="text-xs text-slate-500 truncate">
-                          {act.actor} • <span className="text-slate-600 font-medium">{act.detail}</span>
+                        <p className="mt-0.5 truncate text-xs text-slate-500">
+                          {meta.label} from {act.actor}
+                        </p>
+                        <p className="mt-0.5 truncate text-xs font-medium text-slate-600 sm:hidden">
+                          {act.detail}
                         </p>
                       </div>
-                    </div>
 
-                    <div className="flex items-center justify-between sm:justify-end gap-3 shrink-0">
-                      <span className="text-xs font-mono text-slate-400">
-                        {dateStr}
-                      </span>
-                      <Link
-                        href={act.href}
-                        className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 hover:border-emerald-300 hover:text-shop-dark-green transition"
+                      <div className="hidden min-w-0 max-w-[40%] shrink truncate text-xs font-medium text-slate-600 sm:block">
+                        {act.detail}
+                      </div>
+
+                      <time
+                        dateTime={new Date(act.timestamp).toISOString()}
+                        className="hidden w-28 shrink-0 text-right text-xs tabular-nums text-slate-400 md:block"
                       >
-                        Details <ArrowRight className="h-3 w-3" />
-                      </Link>
-                    </div>
-                  </div>
+                        {dateStr}
+                      </time>
+
+                      <ChevronRight className="h-4 w-4 shrink-0 text-slate-300 transition-transform group-hover:translate-x-0.5 motion-reduce:transition-none" />
+                    </Link>
+                  </li>
                 );
               })}
-            </div>
+            </ul>
           )}
         </div>
-      </section>
+      </Panel>
 
-      {/* 9. Super Admin Governance & Control Modules (Preserving existing links) */}
-      <section className="space-y-4 pt-4 border-t border-slate-200">
+      {/* ------------------------------------------------------------------ */}
+      {/* 6. Governance modules                                               */}
+      {/* ------------------------------------------------------------------ */}
+      <section aria-labelledby="governance-heading" className="space-y-4">
         <div>
-          <h3 className="text-base font-bold text-slate-900">Platform Governance Modules</h3>
-          <p className="mt-0.5 text-xs text-slate-500">
-            Administrative consoles for marketplace fees, credential delegation, webhook dispatch, and platform policies.
+          <h2
+            id="governance-heading"
+            className="text-base font-semibold text-slate-900"
+          >
+            Platform governance
+          </h2>
+          <p className="mt-1 text-sm text-slate-500">
+            Fees, staff, roles, webhooks and policies.
           </p>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
-          <Link
-            href="/super-admin/metrics"
-            className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs hover:border-emerald-300 hover:shadow-sm transition group"
-          >
-            <div className="flex items-center justify-between mb-3">
-              <div className="p-2.5 rounded-lg bg-emerald-50 text-shop-dark-green">
-                <TrendingUp className="h-5 w-5" />
-              </div>
-              <ArrowRight className="h-4 w-4 text-slate-400 group-hover:translate-x-0.5 transition" />
-            </div>
-            <h4 className="font-semibold text-slate-900 text-sm">Platform Metrics</h4>
-            <p className="mt-1 text-xs text-slate-500">
-              Analyze macro marketplace trends, category scale distribution, and GMV expansion.
-            </p>
-          </Link>
-
-          <Link
-            href="/super-admin/fees"
-            className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs hover:border-emerald-300 hover:shadow-sm transition group"
-          >
-            <div className="flex items-center justify-between mb-3">
-              <div className="p-2.5 rounded-lg bg-amber-50 text-amber-700">
-                <Percent className="h-5 w-5" />
-              </div>
-              <ArrowRight className="h-4 w-4 text-slate-400 group-hover:translate-x-0.5 transition" />
-            </div>
-            <h4 className="font-semibold text-slate-900 text-sm">Transaction Fees</h4>
-            <p className="mt-1 text-xs text-slate-500">
-              Configure tier-based merchant fee schedules, 5% take rate, and payout thresholds.
-            </p>
-          </Link>
-
-          <Link
-            href="/super-admin/admins"
-            className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs hover:border-emerald-300 hover:shadow-sm transition group"
-          >
-            <div className="flex items-center justify-between mb-3">
-              <div className="p-2.5 rounded-lg bg-purple-50 text-purple-700">
-                <UserCheck className="h-5 w-5" />
-              </div>
-              <ArrowRight className="h-4 w-4 text-slate-400 group-hover:translate-x-0.5 transition" />
-            </div>
-            <h4 className="font-semibold text-slate-900 text-sm">Admin Management</h4>
-            <p className="mt-1 text-xs text-slate-500">
-              Roster platform staff accounts and inspect authorization audit trails.
-            </p>
-          </Link>
-
-          <Link
-            href="/super-admin/roles"
-            className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs hover:border-emerald-300 hover:shadow-sm transition group"
-          >
-            <div className="flex items-center justify-between mb-3">
-              <div className="p-2.5 rounded-lg bg-sky-50 text-sky-700">
-                <ShieldAlert className="h-5 w-5" />
-              </div>
-              <ArrowRight className="h-4 w-4 text-slate-400 group-hover:translate-x-0.5 transition" />
-            </div>
-            <h4 className="font-semibold text-slate-900 text-sm">Role Delegation</h4>
-            <p className="mt-1 text-xs text-slate-500">
-              Authority structure (Customer → Vendor → Product Manager → Admin → Super Admin).
-            </p>
-          </Link>
-
-          <Link
-            href="/super-admin/webhooks"
-            className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs hover:border-emerald-300 hover:shadow-sm transition group"
-          >
-            <div className="flex items-center justify-between mb-3">
-              <div className="p-2.5 rounded-lg bg-teal-50 text-teal-700">
-                <Webhook className="h-5 w-5" />
-              </div>
-              <ArrowRight className="h-4 w-4 text-slate-400 group-hover:translate-x-0.5 transition" />
-            </div>
-            <h4 className="font-semibold text-slate-900 text-sm">Global Webhooks</h4>
-            <p className="mt-1 text-xs text-slate-500">
-              Stripe, Paystack, and Sanity webhook listeners and event logs.
-            </p>
-          </Link>
-
-          <Link
-            href="/super-admin/settings"
-            className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs hover:border-emerald-300 hover:shadow-sm transition group"
-          >
-            <div className="flex items-center justify-between mb-3">
-              <div className="p-2.5 rounded-lg bg-rose-50 text-rose-700">
-                <Sliders className="h-5 w-5" />
-              </div>
-              <ArrowRight className="h-4 w-4 text-slate-400 group-hover:translate-x-0.5 transition" />
-            </div>
-            <h4 className="font-semibold text-slate-900 text-sm">System Settings</h4>
-            <p className="mt-1 text-xs text-slate-500">
-              Platform-wide maintenance flags, registration toggles, and security policies.
-            </p>
-          </Link>
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-4 xl:grid-cols-3">
+          {governance.map((module) => {
+            const Icon = module.icon;
+            return (
+              <Link
+                key={module.href}
+                href={module.href}
+                className={`group flex items-start gap-4 rounded-2xl border border-slate-200 bg-white p-4 transition-colors hover:border-emerald-300 sm:p-5 ${focusRing}`}
+              >
+                <div
+                  className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl ${module.iconClass}`}
+                >
+                  <Icon className="h-5 w-5" />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="text-sm font-semibold text-slate-900">
+                      {module.title}
+                    </h3>
+                    <ArrowUpRight className="h-4 w-4 shrink-0 text-slate-300 transition-transform group-hover:-translate-y-0.5 group-hover:translate-x-0.5 group-hover:text-[#063C28] motion-reduce:transition-none" />
+                  </div>
+                  <p className="mt-1 text-xs leading-5 text-slate-500">
+                    {module.description}
+                  </p>
+                </div>
+              </Link>
+            );
+          })}
         </div>
       </section>
     </div>

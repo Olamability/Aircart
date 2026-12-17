@@ -22,6 +22,7 @@ import {
 import { PermissionGuard } from "@/lib/permissionGuard";
 import { permissions } from "@/lib/permissions";
 import { getSuperAdminVendorApplicationDetail } from "@/sanity/queries/adminQueries";
+import { getLinkedApplicationIdForVendor } from "@/lib/applications/service";
 import DashboardHeader from "@/components/dashboard/DashboardHeader";
 import StatusBadge from "@/components/dashboard/StatusBadge";
 import { urlFor } from "@/sanity/lib/image";
@@ -129,7 +130,10 @@ const SuperAdminVendorApplicationPage = async ({
   params: Promise<{ vendorId: string }>;
 }) => {
   const { vendorId } = await params;
-  const data = await getSuperAdminVendorApplicationDetail(vendorId);
+  const [data, linkedApplication] = await Promise.all([
+    getSuperAdminVendorApplicationDetail(vendorId),
+    getLinkedApplicationIdForVendor(vendorId).catch(() => null),
+  ]);
 
   if (!data?.vendor) notFound();
 
@@ -210,6 +214,16 @@ const SuperAdminVendorApplicationPage = async ({
                 </div>
               ))}
             </div>
+
+            {linkedApplication && (
+              <Link
+                href={`/super-admin/approvals/applications/${linkedApplication.id}`}
+                className="flex w-full items-center justify-center gap-2 rounded-xl border border-shop-dark-green/30 bg-emerald-50/50 px-4 py-2.5 text-xs font-semibold text-shop-dark-green transition hover:bg-shop-dark-green hover:text-white"
+              >
+                <FileText className="h-3.5 w-3.5" />
+                Inspect Onboarding Application ({linkedApplication.applicationReference})
+              </Link>
+            )}
 
             {/* Reviewer note / rejection reason banners */}
             {vendor.status === "pending" && vendor.reviewerNote && (

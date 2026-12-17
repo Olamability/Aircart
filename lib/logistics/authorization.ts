@@ -1,6 +1,6 @@
 import "server-only";
 
-import { clerkClient } from "@clerk/nextjs/server";
+import { getClerkUserWithRetry } from "@/lib/clerkAccount";
 
 import {
   permissions,
@@ -17,52 +17,7 @@ export interface LogisticsAuthorization {
   role: Role;
   logisticsRoles: LogisticsRole[];
   allowed: boolean;
-}
-
-const CLERK_MAX_ATTEMPTS = 3;
-const CLERK_RETRY_DELAYS = [300, 700];
-
-function isRetryableClerkError(error: unknown): boolean {
-  if (typeof error !== "object" || error === null) {
-    return true;
-  }
-
-  const status = "status" in error ? error.status : undefined;
-
-  // Network failures generally have no HTTP status.
-  if (typeof status !== "number") {
-    return true;
-  }
-
-  return status === 429 || status >= 500;
-}
-
-async function getClerkUserWithRetry(userId: string) {
-  const clerk = await clerkClient();
-
-  let lastError: unknown;
-
-  for (let attempt = 0; attempt < CLERK_MAX_ATTEMPTS; attempt++) {
-    try {
-      return await clerk.users.getUser(userId);
-    } catch (error) {
-      lastError = error;
-
-      if (attempt === CLERK_MAX_ATTEMPTS - 1 || !isRetryableClerkError(error)) {
-        break;
-      }
-
-      console.warn(
-        `Clerk user lookup failed. Retrying (${attempt + 1}/${CLERK_MAX_ATTEMPTS - 1}).`,
-      );
-
-      await new Promise((resolve) =>
-        setTimeout(resolve, CLERK_RETRY_DELAYS[attempt]),
-      );
-    }
-  }
-
-  throw lastError;
+  staffAllowed: boolean;
 }
 
 export async function getLogisticsAuthorization(
@@ -112,12 +67,20 @@ export async function getLogisticsAuthorization(
     ),
   );
 
+  const staffLogisticsAllowed = logisticsRoles.some((logisticsRole) =>
+    (logisticsRolePermissions[logisticsRole] as readonly string[]).includes(
+      permission,
+    ),
+  );
+
+  const accountIsActive = !user.banned && !user.locked;
+
   return {
     userId,
     role,
     logisticsRoles,
-    allowed:
-      !user.banned && !user.locked && (platformAllowed || logisticsAllowed),
+    allowed: accountIsActive && (platformAllowed || logisticsAllowed),
+    staffAllowed: accountIsActive && (platformAllowed || staffLogisticsAllowed),
   };
 }
 

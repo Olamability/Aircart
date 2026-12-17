@@ -1,10 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
-import { clerkClient } from "@clerk/nextjs/server";
-
 import { authenticateMobileRequest } from "@/lib/mobileAuth";
 import { getCorsHeaders } from "@/lib/cors";
-import { getLogisticsAuthorization } from "@/lib/logistics/authorization";
-import { permissions } from "@/lib/permissions";
+import { getDriverOperationalCapabilityForUser } from "@/lib/capabilities";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 
 export const runtime = "nodejs";
@@ -24,13 +21,6 @@ function optionalString(value: unknown): string | undefined {
 
 function jsonError(message: string, status: number, headers: HeadersInit) {
   return NextResponse.json({ error: message }, { status, headers });
-}
-
-async function ensureActiveClerkUser(userId: string): Promise<boolean> {
-  const clerk = await clerkClient();
-  const user = await clerk.users.getUser(userId);
-
-  return !user.banned && !user.locked;
 }
 
 type RouteContext = {
@@ -67,22 +57,20 @@ export async function POST(request: NextRequest, context: RouteContext) {
 
     const userId = authenticatedUser.userId;
 
-    if (!(await ensureActiveClerkUser(userId))) {
+    const operationalAuthorization =
+      await getDriverOperationalCapabilityForUser(userId);
+
+    if (operationalAuthorization.resolutionError) {
       return jsonError(
-        "Your account is not permitted to perform this action.",
-        403,
+        "Driver authorization is temporarily unavailable. Please try again.",
+        503,
         headers,
       );
     }
 
-    const authorization = await getLogisticsAuthorization(
-      userId,
-      permissions.logistics_shipments_view,
-    );
-
-    if (!authorization.logisticsRoles.includes("driver")) {
+    if (!operationalAuthorization.authorized) {
       return jsonError(
-        "Only registered logistics drivers can respond to assignments.",
+        "An active, verified driver or dispatch rider capability is required.",
         403,
         headers,
       );

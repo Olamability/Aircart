@@ -14,6 +14,7 @@ import {
   XCircle,
 } from "lucide-react";
 import { getCurrentVendor } from "@/lib/vendor";
+import { getCurrentVendorCapability } from "@/lib/capabilities";
 import {
   getVendorDashboardStats,
   getVendorTelemetry,
@@ -23,7 +24,40 @@ import DashboardHeader from "@/components/dashboard/DashboardHeader";
 import StatsCard from "@/components/dashboard/StatsCard";
 import StatusBadge from "@/components/dashboard/StatusBadge";
 const VendorDashboardPage = async () => {
-  const vendor = await getCurrentVendor();
+  const [vendor, capabilityAuth] = await Promise.all([
+    getCurrentVendor(),
+    getCurrentVendorCapability(),
+  ]);
+
+  if (capabilityAuth?.capabilityStatus === "suspended") {
+    return (
+      <div className="space-y-8 pb-12">
+        <DashboardHeader
+          title={`${vendor?.businessName || "Merchant"} Store Overview`}
+          description="Your vendor operational capability is currently suspended."
+          badge={<StatusBadge status="suspended" />}
+        />
+
+        <div className="rounded-xl border border-rose-200 bg-rose-50/70 p-6 space-y-4">
+          <div className="flex items-start gap-4">
+            <div className="rounded-full bg-rose-100 p-3 text-rose-700 shrink-0">
+              <AlertTriangle className="h-6 w-6" />
+            </div>
+            <div className="space-y-1">
+              <h3 className="text-base font-semibold text-rose-950">
+                Vendor Capability Suspended
+              </h3>
+              <p className="text-sm text-rose-800 leading-relaxed max-w-2xl">
+                {capabilityAuth.statusReason ||
+                  "Your vendor operational access is currently suspended by a platform administrator. Product creation, inventory management, and fulfillment operations are paused."}
+              </p>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   if (!vendor) {
     return (
       <div className="py-12 max-w-xl mx-auto text-center space-y-4">

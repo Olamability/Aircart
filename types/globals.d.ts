@@ -1,6 +1,11 @@
 export {};
+
 declare global {
   interface CustomJwtSessionClaims {
-    metadata?: { role?: string };
+    metadata?: {
+      role?: string;
+      logisticsRoles?: string[];
+      operationalCapabilities?: string[];
+    };
   }
 }

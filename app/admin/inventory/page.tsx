@@ -1,16 +1,29 @@
 import React from "react";
 import Link from "next/link";
 import Image from "next/image";
-import { Boxes, AlertTriangle, XCircle, CheckCircle2, Store, Building, Pencil, Package } from "lucide-react";
+import {
+  Boxes,
+  AlertTriangle,
+  XCircle,
+  Store,
+  Building,
+  Pencil,
+  Package,
+  type LucideIcon,
+} from "lucide-react";
+
 import { getAdminInventory } from "@/sanity/queries/adminQueries";
+import type { Product } from "@/sanity.types";
 import { urlFor } from "@/sanity/lib/image";
-import DashboardHeader from "@/components/dashboard/DashboardHeader";
-import StatsCard from "@/components/dashboard/StatsCard";
 import FilterBar from "@/components/dashboard/FilterBar";
 import EmptyState from "@/components/dashboard/EmptyState";
 import { StockAdjustInput } from "@/components/dashboard/StockAdjustInput";
 import { PermissionGuard } from "@/lib/permissionGuard";
 import { permissions } from "@/lib/permissions";
+
+/* -------------------------------------------------------------------------- */
+/*  Types                                                                     */
+/* -------------------------------------------------------------------------- */
 
 interface AdminInventoryPageProps {
   searchParams: Promise<{
@@ -20,15 +33,246 @@ interface AdminInventoryPageProps {
   }>;
 }
 
-const AdminInventoryPage = async ({ searchParams }: AdminInventoryPageProps) => {
+interface InventoryProduct {
+  _id: string;
+  title: string;
+  image?: Product["image"];
+  price?: number;
+  stock: number;
+  isPlatformOwned?: boolean;
+  isOutOfStock?: boolean;
+  isLowStock?: boolean;
+  vendor?: { businessName?: string } | null;
+}
+
+type StockState = "out" | "low" | "ok";
+
+/* -------------------------------------------------------------------------- */
+/*  Helpers                                                                   */
+/* -------------------------------------------------------------------------- */
+
+const LOW_STOCK_THRESHOLD = 5;
+/** Units at which a product's stock meter shows as full. */
+const METER_CEILING = 20;
+
+const focusRing =
+  "outline-none focus-visible:ring-2 focus-visible:ring-[#3B9C3C]/50 focus-visible:ring-offset-2";
+
+const getStockState = (p: InventoryProduct): StockState => {
+  if (p.isOutOfStock || p.stock <= 0) return "out";
+  if (p.isLowStock || p.stock <= LOW_STOCK_THRESHOLD) return "low";
+  return "ok";
+};
+
+const stockStyles: Record<
+  StockState,
+  { label: string; pill: string; dot: string; bar: string; text: string }
+> = {
+  out: {
+    label: "Out of stock",
+    pill: "bg-rose-50 text-rose-700 ring-rose-200",
+    dot: "bg-rose-500",
+    bar: "bg-rose-500",
+    text: "text-rose-700",
+  },
+  low: {
+    label: "Low stock",
+    pill: "bg-amber-50 text-amber-700 ring-amber-200",
+    dot: "bg-amber-500",
+    bar: "bg-amber-400",
+    text: "text-amber-700",
+  },
+  ok: {
+    label: "In stock",
+    pill: "bg-emerald-50 text-emerald-700 ring-emerald-200",
+    dot: "bg-emerald-500",
+    bar: "bg-emerald-500",
+    text: "text-emerald-700",
+  },
+};
+
+const thumbUrl = (p: InventoryProduct, size: number) =>
+  p.image && p.image[0]
+    ? urlFor(p.image[0]).width(size).height(size).url()
+    : null;
+
+const naira = (n?: number) => `₦${(n ?? 0).toLocaleString("en-NG")}`;
+
+/* -------------------------------------------------------------------------- */
+/*  Small components                                                          */
+/* -------------------------------------------------------------------------- */
+
+const ProductThumb = ({
+  product,
+  size = 44,
+}: {
+  product: InventoryProduct;
+  size?: number;
+}) => {
+  const url = thumbUrl(product, size * 2);
+  return (
+    <div
+      className="relative shrink-0 overflow-hidden rounded-xl border border-slate-200 bg-slate-100"
+      style={{ width: size, height: size }}
+    >
+      {url ? (
+        <Image
+          src={url}
+          alt={product.title}
+          fill
+          sizes={`${size}px`}
+          className="object-cover"
+        />
+      ) : (
+        <div className="flex h-full w-full items-center justify-center text-slate-400">
+          <Package className="h-5 w-5" />
+        </div>
+      )}
+    </div>
+  );
+};
+
+const StockPill = ({ state }: { state: StockState }) => {
+  const s = stockStyles[state];
+  return (
+    <span
+      className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-0.5 text-xs font-semibold ring-1 ring-inset ${s.pill}`}
+    >
+      <span
+        aria-hidden="true"
+        className={`h-1.5 w-1.5 rounded-full ${s.dot}`}
+      />
+      {s.label}
+    </span>
+  );
+};
+
+const StockMeter = ({ stock, state }: { stock: number; state: StockState }) => {
+  const width = Math.min(Math.max(stock, 0) / METER_CEILING, 1) * 100;
+  return (
+    <div
+      role="meter"
+      aria-label="Units in stock"
+      aria-valuenow={stock}
+      aria-valuemin={0}
+      aria-valuemax={METER_CEILING}
+      className="h-1.5 w-full overflow-hidden rounded-full bg-slate-100"
+    >
+      <div
+        className={`h-full rounded-full ${stockStyles[state].bar}`}
+        style={{ width: `${width}%` }}
+      />
+    </div>
+  );
+};
+
+const OwnershipTag = ({ product }: { product: InventoryProduct }) =>
+  product.isPlatformOwned ? (
+    <span className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-md bg-emerald-50 px-2 py-1 text-xs font-semibold text-[#063C28] ring-1 ring-inset ring-emerald-200/70">
+      <Building className="h-3 w-3" />
+      Platform
+    </span>
+  ) : (
+    <span className="inline-flex max-w-full items-center gap-1.5 rounded-md bg-slate-100 px-2 py-1 text-xs font-medium text-slate-700">
+      <Store className="h-3 w-3 shrink-0 text-slate-400" />
+      <span className="truncate">
+        {product.vendor?.businessName || "Merchant"}
+      </span>
+    </span>
+  );
+
+const EditLink = ({
+  id,
+  compact = false,
+}: {
+  id: string;
+  compact?: boolean;
+}) => (
+  <Link
+    href={`/admin/products/${id}/edit`}
+    className={`inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-700 transition-colors hover:border-slate-300 hover:bg-slate-50 ${focusRing} ${
+      compact ? "h-9 w-9" : "h-9 px-3"
+    }`}
+    aria-label={compact ? "Edit product" : undefined}
+  >
+    <Pencil className="h-3.5 w-3.5" />
+    {!compact && "Edit"}
+  </Link>
+);
+
+type KpiProps = {
+  title: string;
+  value: number;
+  hint: string;
+  icon: LucideIcon;
+  iconClass: string;
+  href: string;
+  active?: boolean;
+};
+
+const Kpi = ({
+  title,
+  value,
+  hint,
+  icon: Icon,
+  iconClass,
+  href,
+  active = false,
+}: KpiProps) => (
+  <Link
+    href={href}
+    aria-current={active ? "true" : undefined}
+    className={`group relative block bg-white p-4 transition-colors hover:bg-slate-50 sm:p-5 ${focusRing} ${
+      active ? "bg-slate-50" : ""
+    }`}
+  >
+    {active && (
+      <span
+        aria-hidden="true"
+        className="absolute inset-x-0 top-0 h-0.5 bg-[#063C28]"
+      />
+    )}
+    <div
+      className={`flex h-9 w-9 items-center justify-center rounded-lg ${iconClass}`}
+    >
+      <Icon className="h-[18px] w-[18px]" />
+    </div>
+    <p className="mt-4 text-3xl font-semibold tabular-nums tracking-tight text-slate-900">
+      {value.toLocaleString()}
+    </p>
+    <p className="mt-1 text-sm font-medium text-slate-700">{title}</p>
+    <p className="mt-0.5 text-xs text-slate-400">{hint}</p>
+  </Link>
+);
+
+/* -------------------------------------------------------------------------- */
+/*  Page                                                                      */
+/* -------------------------------------------------------------------------- */
+
+const AdminInventoryPage = async ({
+  searchParams,
+}: AdminInventoryPageProps) => {
   const sp = await searchParams;
-  const { products, totalCount, lowStockCount, outOfStockCount } = await getAdminInventory({
+  const {
+    products: rawProducts,
+    totalCount,
+    lowStockCount,
+    outOfStockCount,
+  } = await getAdminInventory({
     query: sp.query,
     stockStatus: sp.stockStatus,
     ownership: sp.ownership,
   });
 
-  const platformOwnedCount = products.filter((p: any) => p.isPlatformOwned).length;
+  const products = rawProducts as InventoryProduct[];
+  const platformOwnedCount = products.filter((p) => p.isPlatformOwned).length;
+
+  const healthyCount = Math.max(
+    totalCount - lowStockCount - outOfStockCount,
+    0,
+  );
+  const healthTotal = healthyCount + lowStockCount + outOfStockCount;
+  const share = (n: number) => (healthTotal > 0 ? (n / healthTotal) * 100 : 0);
 
   const filters = [
     {
@@ -52,47 +296,137 @@ const AdminInventoryPage = async ({ searchParams }: AdminInventoryPageProps) => 
     },
   ];
 
+  const hasFilters =
+    Boolean(sp.query) ||
+    (sp.stockStatus && sp.stockStatus !== "all") ||
+    (sp.ownership && sp.ownership !== "all");
+
   return (
     <PermissionGuard permission={permissions.inventory_view}>
-      <div className="space-y-6 pb-12">
-        <DashboardHeader
-          title="Inventory & Stock Management"
-          description="Cross-platform inventory control across in-house inventory and merchant listings with live stock adjustments."
-        />
+      <div className="space-y-5 pb-12 sm:space-y-6">
+        {/* Header */}
+        <header className="flex flex-col gap-1">
+          <h1 className="text-2xl font-semibold tracking-tight text-slate-900 sm:text-3xl">
+            Inventory
+          </h1>
+          <p className="max-w-2xl text-sm leading-6 text-slate-500">
+            Track stock across in-house products and merchant listings, and
+            adjust quantities as they change.
+          </p>
+        </header>
 
-        {/* Overview KPI Cards */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-          <StatsCard
-            title="Total Catalog SKUs"
+        {/* KPI strip: each cell doubles as a quick filter */}
+        <section
+          aria-label="Inventory overview"
+          className="grid grid-cols-2 gap-px overflow-hidden rounded-2xl border border-slate-200 bg-slate-200 lg:grid-cols-4"
+        >
+          <Kpi
+            title="Total SKUs"
             value={totalCount}
+            hint="Active listings"
             icon={Boxes}
-            color="green"
-            description="Active inventory listings"
+            iconClass="bg-emerald-50 text-emerald-700"
+            href="?stockStatus=all"
+            active={!sp.stockStatus || sp.stockStatus === "all"}
           />
-          <StatsCard
-            title="Low Stock Alerts"
+          <Kpi
+            title="Low stock"
             value={lowStockCount}
+            hint="5 or fewer units left"
             icon={AlertTriangle}
-            color="amber"
-            description="5 or fewer units remaining"
+            iconClass="bg-amber-50 text-amber-700"
+            href="?stockStatus=low"
+            active={sp.stockStatus === "low"}
           />
-          <StatsCard
-            title="Out of Stock"
+          <Kpi
+            title="Out of stock"
             value={outOfStockCount}
+            hint="Restock now"
             icon={XCircle}
-            color="rose"
-            description="Immediate restocking required"
+            iconClass="bg-rose-50 text-rose-700"
+            href="?stockStatus=out"
+            active={sp.stockStatus === "out"}
           />
-          <StatsCard
-            title="Platform Products"
+          <Kpi
+            title="Platform products"
             value={platformOwnedCount}
+            hint="Direct inventory in view"
             icon={Building}
-            color="blue"
-            description="Direct marketplace inventory"
+            iconClass="bg-sky-50 text-sky-700"
+            href="?ownership=platform"
+            active={sp.ownership === "platform"}
           />
-        </div>
+        </section>
 
-        <FilterBar searchPlaceholder="Search products by title..." filters={filters} />
+        {/* Stock health */}
+        {healthTotal > 0 && (
+          <section
+            aria-label="Stock health"
+            className="rounded-2xl border border-slate-200 bg-white p-4 sm:p-5"
+          >
+            <div className="flex flex-col gap-1 sm:flex-row sm:items-baseline sm:justify-between">
+              <h2 className="text-sm font-semibold text-slate-900">
+                Stock health
+              </h2>
+              <p className="text-xs text-slate-500">
+                {Math.round(share(healthyCount))}% of listings are healthy
+              </p>
+            </div>
+
+            <div
+              role="img"
+              aria-label={`${healthyCount} healthy, ${lowStockCount} low stock, ${outOfStockCount} out of stock`}
+              className="mt-3 flex h-2.5 w-full gap-0.5 overflow-hidden rounded-full bg-slate-100"
+            >
+              {healthyCount > 0 && (
+                <div
+                  className="h-full min-w-1 rounded-l-full bg-emerald-500"
+                  style={{ width: `${share(healthyCount)}%` }}
+                />
+              )}
+              {lowStockCount > 0 && (
+                <div
+                  className="h-full min-w-1 bg-amber-400"
+                  style={{ width: `${share(lowStockCount)}%` }}
+                />
+              )}
+              {outOfStockCount > 0 && (
+                <div
+                  className="h-full min-w-1 rounded-r-full bg-rose-500"
+                  style={{ width: `${share(outOfStockCount)}%` }}
+                />
+              )}
+            </div>
+
+            <ul className="mt-3 flex flex-wrap gap-x-5 gap-y-1.5 text-xs text-slate-600">
+              {[
+                { label: "Healthy", n: healthyCount, dot: "bg-emerald-500" },
+                { label: "Low stock", n: lowStockCount, dot: "bg-amber-400" },
+                {
+                  label: "Out of stock",
+                  n: outOfStockCount,
+                  dot: "bg-rose-500",
+                },
+              ].map((item) => (
+                <li key={item.label} className="flex items-center gap-1.5">
+                  <span
+                    aria-hidden="true"
+                    className={`h-2 w-2 rounded-full ${item.dot}`}
+                  />
+                  {item.label}
+                  <span className="font-semibold tabular-nums text-slate-900">
+                    {item.n.toLocaleString()}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+
+        <FilterBar
+          searchPlaceholder="Search products by title..."
+          filters={filters}
+        />
 
         {products.length === 0 ? (
           <EmptyState
@@ -101,98 +435,90 @@ const AdminInventoryPage = async ({ searchParams }: AdminInventoryPageProps) => 
             description="No catalog products match the specified stock level or ownership filters."
           />
         ) : (
-          <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs">
-            {/* Desktop Table */}
-            <div className="hidden md:block overflow-x-auto">
+          <section aria-label="Inventory list" className="space-y-3">
+            <p className="text-xs text-slate-500" aria-live="polite">
+              Showing{" "}
+              <span className="font-semibold text-slate-700">
+                {products.length.toLocaleString()}
+              </span>{" "}
+              product{products.length === 1 ? "" : "s"}
+              {hasFilters ? " matching your filters" : ""}
+            </p>
+
+            {/* Table (xl and up) */}
+            <div className="hidden overflow-hidden rounded-2xl border border-slate-200 bg-white xl:block">
               <table className="w-full text-left text-sm text-slate-600">
-                <thead className="border-b border-slate-200 bg-slate-50/75 text-xs font-semibold uppercase tracking-wider text-slate-500">
+                <thead className="border-b border-slate-200 bg-slate-50/80 text-xs font-medium text-slate-500">
                   <tr>
-                    <th className="px-5 py-3.5">Product</th>
-                    <th className="px-4 py-3.5">Ownership</th>
-                    <th className="px-4 py-3.5">Price</th>
-                    <th className="px-4 py-3.5">Status</th>
-                    <th className="px-4 py-3.5">Current Stock</th>
-                    <th className="px-4 py-3.5">Adjust Stock</th>
-                    <th className="px-5 py-3.5 text-right">Edit</th>
+                    <th scope="col" className="px-5 py-3">
+                      Product
+                    </th>
+                    <th scope="col" className="px-4 py-3">
+                      Ownership
+                    </th>
+                    <th scope="col" className="px-4 py-3">
+                      Price
+                    </th>
+                    <th scope="col" className="w-56 px-4 py-3">
+                      Stock
+                    </th>
+                    <th scope="col" className="px-4 py-3">
+                      Adjust stock
+                    </th>
+                    <th scope="col" className="px-5 py-3 text-right">
+                      <span className="sr-only">Actions</span>
+                    </th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {products.map((prod: any) => {
-                    const imgUrl =
-                      prod.image && prod.image[0]
-                        ? urlFor(prod.image[0]).width(80).height(80).url()
-                        : null;
-
+                  {products.map((prod) => {
+                    const state = getStockState(prod);
                     return (
-                      <tr key={prod._id} className="hover:bg-slate-50/75 transition">
-                        <td className="px-5 py-4">
-                          <div className="flex items-center gap-3">
-                            <div className="relative h-11 w-11 overflow-hidden rounded-lg border border-slate-200 bg-slate-100 shrink-0">
-                              {imgUrl ? (
-                                <Image src={imgUrl} alt={prod.title} fill className="object-cover" />
-                              ) : (
-                                <div className="flex h-full w-full items-center justify-center text-slate-400">
-                                  <Package className="h-5 w-5" />
-                                </div>
-                              )}
-                            </div>
-                            <div>
+                      <tr
+                        key={prod._id}
+                        className="transition-colors hover:bg-slate-50/70"
+                      >
+                        <td className="px-5 py-3.5">
+                          <div className="flex min-w-0 items-center gap-3">
+                            <ProductThumb product={prod} />
+                            <div className="min-w-0">
                               <Link
                                 href={`/admin/products/${prod._id}/edit`}
-                                className="font-medium text-slate-900 hover:text-shop-dark-green line-clamp-1 max-w-[220px]"
+                                className={`block max-w-[260px] truncate rounded font-semibold text-slate-900 hover:text-[#063C28] ${focusRing}`}
                               >
                                 {prod.title}
                               </Link>
-                              <span className="text-[11px] text-slate-400 font-mono">
-                                ID: {prod._id.slice(0, 10)}...
+                              <span className="text-xs tabular-nums text-slate-400">
+                                ID {prod._id.slice(0, 8)}
                               </span>
                             </div>
                           </div>
                         </td>
 
-                        <td className="px-4 py-4">
-                          {prod.isPlatformOwned ? (
-                            <span className="inline-flex items-center gap-1 rounded-md bg-emerald-50 px-2 py-1 text-xs font-semibold text-shop-dark-green border border-emerald-200/60">
-                              <Building className="h-3 w-3" /> Platform
-                            </span>
-                          ) : (
-                            <div className="flex items-center gap-1 text-xs text-slate-700">
-                              <Store className="h-3.5 w-3.5 text-slate-400 shrink-0" />
-                              <span className="truncate max-w-[140px]">
-                                {prod.vendor?.businessName || "Merchant"}
+                        <td className="max-w-[180px] px-4 py-3.5">
+                          <OwnershipTag product={prod} />
+                        </td>
+
+                        <td className="whitespace-nowrap px-4 py-3.5 font-semibold tabular-nums text-slate-900">
+                          {naira(prod.price)}
+                        </td>
+
+                        <td className="px-4 py-3.5">
+                          <div className="space-y-2">
+                            <div className="flex items-center justify-between gap-3">
+                              <StockPill state={state} />
+                              <span className="text-sm font-semibold tabular-nums text-slate-900">
+                                {prod.stock}
+                                <span className="ml-1 text-xs font-medium text-slate-400">
+                                  units
+                                </span>
                               </span>
                             </div>
-                          )}
+                            <StockMeter stock={prod.stock} state={state} />
+                          </div>
                         </td>
 
-                        <td className="px-4 py-4 font-semibold text-slate-900 font-mono">
-                          ₦{prod.price?.toLocaleString()}
-                        </td>
-
-                        <td className="px-4 py-4">
-                          {prod.isOutOfStock ? (
-                            <span className="inline-flex items-center gap-1 rounded-full bg-rose-50 px-2.5 py-0.5 text-xs font-semibold text-rose-700">
-                              <span className="h-1.5 w-1.5 rounded-full bg-rose-600" />
-                              Out of stock
-                            </span>
-                          ) : prod.isLowStock ? (
-                            <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2.5 py-0.5 text-xs font-semibold text-amber-700">
-                              <span className="h-1.5 w-1.5 rounded-full bg-amber-600" />
-                              Low stock ({prod.stock})
-                            </span>
-                          ) : (
-                            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-semibold text-emerald-700">
-                              <span className="h-1.5 w-1.5 rounded-full bg-emerald-600" />
-                              In stock ({prod.stock})
-                            </span>
-                          )}
-                        </td>
-
-                        <td className="px-4 py-4 font-mono font-bold text-slate-900">
-                          {prod.stock} units
-                        </td>
-
-                        <td className="px-4 py-4">
+                        <td className="px-4 py-3.5">
                           <StockAdjustInput
                             productId={prod._id}
                             currentStock={prod.stock}
@@ -200,13 +526,8 @@ const AdminInventoryPage = async ({ searchParams }: AdminInventoryPageProps) => 
                           />
                         </td>
 
-                        <td className="px-5 py-4 text-right">
-                          <Link
-                            href={`/admin/products/${prod._id}/edit`}
-                            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 transition"
-                          >
-                            <Pencil className="h-3 w-3" /> Edit
-                          </Link>
+                        <td className="px-5 py-3.5 text-right">
+                          <EditLink id={prod._id} />
                         </td>
                       </tr>
                     );
@@ -215,55 +536,61 @@ const AdminInventoryPage = async ({ searchParams }: AdminInventoryPageProps) => 
               </table>
             </div>
 
-            {/* Mobile Cards */}
-            <div className="md:hidden divide-y divide-slate-100">
-              {products.map((prod: any) => (
-                <div key={prod._id} className="p-4 space-y-3">
-                  <div className="flex items-start justify-between gap-3">
-                    <div>
-                      <Link
-                        href={`/admin/products/${prod._id}/edit`}
-                        className="font-medium text-slate-900 text-sm hover:text-shop-dark-green block line-clamp-1"
-                      >
-                        {prod.title}
-                      </Link>
-                      <span className="text-xs text-slate-500 font-mono mt-0.5 block">
-                        ₦{prod.price?.toLocaleString()}
-                      </span>
+            {/* Cards (below xl): 1 column on phones, 2 on tablets */}
+            <ul className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:hidden">
+              {products.map((prod) => {
+                const state = getStockState(prod);
+                return (
+                  <li
+                    key={prod._id}
+                    className="flex min-w-0 flex-col gap-4 rounded-2xl border border-slate-200 bg-white p-4"
+                  >
+                    <div className="flex items-start gap-3">
+                      <ProductThumb product={prod} size={56} />
+
+                      <div className="min-w-0 flex-1">
+                        <Link
+                          href={`/admin/products/${prod._id}/edit`}
+                          className={`line-clamp-2 rounded text-sm font-semibold leading-5 text-slate-900 hover:text-[#063C28] ${focusRing}`}
+                        >
+                          {prod.title}
+                        </Link>
+                        <p className="mt-1 text-sm font-semibold tabular-nums text-slate-700">
+                          {naira(prod.price)}
+                        </p>
+                      </div>
+
+                      <EditLink id={prod._id} compact />
                     </div>
 
-                    {prod.isPlatformOwned ? (
-                      <span className="inline-flex items-center gap-1 rounded bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-shop-dark-green border border-emerald-200">
-                        Platform
-                      </span>
-                    ) : (
-                      <span className="text-[11px] text-slate-500 bg-slate-100 px-2 py-0.5 rounded truncate max-w-[120px]">
-                        {prod.vendor?.businessName || "Vendor"}
-                      </span>
-                    )}
-                  </div>
-
-                  <div className="flex items-center justify-between text-xs pt-1 border-t border-slate-100">
-                    <div>
-                      {prod.isOutOfStock ? (
-                        <span className="text-rose-600 font-bold">Out of stock (0)</span>
-                      ) : prod.isLowStock ? (
-                        <span className="text-amber-600 font-bold">Low stock ({prod.stock})</span>
-                      ) : (
-                        <span className="text-emerald-700 font-bold">In stock ({prod.stock})</span>
-                      )}
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between gap-3">
+                        <StockPill state={state} />
+                        <span className="text-sm font-semibold tabular-nums text-slate-900">
+                          {prod.stock}
+                          <span className="ml-1 text-xs font-medium text-slate-400">
+                            units
+                          </span>
+                        </span>
+                      </div>
+                      <StockMeter stock={prod.stock} state={state} />
                     </div>
 
-                    <StockAdjustInput
-                      productId={prod._id}
-                      currentStock={prod.stock}
-                      productTitle={prod.title}
-                    />
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
+                    <div className="mt-auto flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-3">
+                      <div className="min-w-0 max-w-full">
+                        <OwnershipTag product={prod} />
+                      </div>
+                      <StockAdjustInput
+                        productId={prod._id}
+                        currentStock={prod.stock}
+                        productTitle={prod.title}
+                      />
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
         )}
       </div>
     </PermissionGuard>
@@ -271,4 +598,3 @@ const AdminInventoryPage = async ({ searchParams }: AdminInventoryPageProps) => 
 };
 
 export default AdminInventoryPage;
-

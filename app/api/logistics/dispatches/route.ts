@@ -70,10 +70,7 @@ export async function GET(request: NextRequest) {
       permissions.logistics_dispatch_view,
     );
 
-    if (
-      !authorization.allowed ||
-      authorization.logisticsRoles.includes("driver")
-    ) {
+    if (!authorization.allowed) {
       return jsonError(
         "You do not have permission to view dispatch operations.",
         403,

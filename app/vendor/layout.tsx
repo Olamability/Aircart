@@ -1,5 +1,4 @@
-
-import { RoleGuard } from "@/lib/roleGuard";
+import { VendorCapabilityGuard } from "@/lib/capabilityGuard";
 import { getVisibleNavigation } from "@/lib/dashboardNavigation";
 import { getCurrentVendor } from "@/lib/vendor";
 import { vendorNavigation } from "@/constants/dashboard";
@@ -18,7 +17,7 @@ const VendorLayout = async ({ children }: { children: ReactNode }) => {
       : null;
 
   return (
-    <RoleGuard allowedRoles={["vendor"]}>
+    <VendorCapabilityGuard>
       <DashboardLayoutShell
         navigation={navigation}
         roleTitle="Merchant"
@@ -29,7 +28,7 @@ const VendorLayout = async ({ children }: { children: ReactNode }) => {
       >
         {children}
       </DashboardLayoutShell>
-    </RoleGuard>
+    </VendorCapabilityGuard>
   );
 };
 

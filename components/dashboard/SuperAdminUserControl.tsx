@@ -14,6 +14,7 @@ import {
   UserCheck,
   Flag,
   Truck,
+  Store,
 } from "lucide-react";
 
 import type { ClerkUserData, Role, LogisticsRole } from "@/lib/roles";
@@ -21,6 +22,8 @@ import type { ClerkUserData, Role, LogisticsRole } from "@/lib/roles";
 import {
   updateUserRoleAction,
   updateUserLogisticsRolesAction,
+  updateUserVendorCapabilityAction,
+  updateUserDriverCapabilityAction,
   toggleUserSuspensionAction,
   toggleUserLockAction,
   updateUserProfileInfoAction,
@@ -34,6 +37,7 @@ import StatusBadge from "./StatusBadge";
 interface SuperAdminUserControlProps {
   user: ClerkUserData;
   activeSessionsCount: number;
+  vendorCapabilityStatus?: "active" | "suspended" | "revoked" | "none";
 }
 
 const logisticsRoleOptions: {
@@ -41,11 +45,6 @@ const logisticsRoleOptions: {
   label: string;
   description: string;
 }[] = [
-  {
-    value: "driver",
-    label: "Driver",
-    description: "Executes assigned deliveries and submits delivery updates.",
-  },
   {
     value: "logistics_support",
     label: "Logistics Support",
@@ -67,8 +66,33 @@ const logisticsRoleOptions: {
 export default function SuperAdminUserControl({
   user,
   activeSessionsCount,
+  vendorCapabilityStatus = "none",
 }: SuperAdminUserControlProps) {
   const [isPending, startTransition] = useTransition();
+  const [vendorCapStatus, setVendorCapStatus] = useState(
+    vendorCapabilityStatus,
+  );
+  const [vendorCapReason, setVendorCapReason] = useState("");
+  const capabilityRecords = user.operationalCapabilityRecords || [];
+  const [capabilityReasons, setCapabilityReasons] = useState({
+    driver:
+      capabilityRecords.find((record) => record.capability === "driver")
+        ?.statusReason || null,
+    rider:
+      capabilityRecords.find((record) => record.capability === "rider")
+        ?.statusReason || null,
+  });
+  const getCapabilityStatus = (capability: "driver" | "rider") =>
+    capabilityRecords.find((record) => record.capability === capability)
+      ?.status || "none";
+  const [driverCapStatus, setDriverCapStatus] = useState<
+    "active" | "suspended" | "revoked" | "none"
+  >(getCapabilityStatus("driver"));
+  const [riderCapStatus, setRiderCapStatus] = useState<
+    "active" | "suspended" | "revoked" | "none"
+  >(getCapabilityStatus("rider"));
+  const [driverCapReason, setDriverCapReason] = useState("");
+  const [riderCapReason, setRiderCapReason] = useState("");
 
   const [feedback, setFeedback] = useState<{
     type: "success" | "error";
@@ -160,6 +184,79 @@ export default function SuperAdminUserControl({
             err instanceof Error
               ? err.message
               : "Failed to update Logistics roles",
+        });
+      }
+    });
+  };
+
+  // Independent vendor operational capability update
+  const handleVendorCapabilityChange = (
+    nextStatus: "active" | "suspended" | "revoked",
+  ) => {
+    startTransition(async () => {
+      try {
+        const res = await updateUserVendorCapabilityAction(
+          user.id,
+          nextStatus,
+          vendorCapReason,
+        );
+        setVendorCapStatus(nextStatus);
+        setVendorCapReason("");
+        setFeedback({ type: "success", message: res.message });
+        clearFeedbackAfterDelay();
+      } catch (err) {
+        setFeedback({
+          type: "error",
+          message:
+            err instanceof Error
+              ? err.message
+              : "Failed to update vendor capability",
+        });
+      }
+    });
+  };
+
+  // Independent driver/rider operational capability updates
+  const handleDriverCapabilityChange = (
+    capability: "driver" | "rider",
+    nextStatus: "active" | "suspended" | "revoked",
+  ) => {
+    const reason = capability === "driver" ? driverCapReason : riderCapReason;
+
+    startTransition(async () => {
+      try {
+        const res = await updateUserDriverCapabilityAction(
+          user.id,
+          capability,
+          nextStatus,
+          reason,
+        );
+
+        const savedReason =
+          reason.trim() ||
+          `Explicit ${capability} capability update by Super Admin`;
+        setCapabilityReasons((current) => ({
+          ...current,
+          [capability]: savedReason,
+        }));
+
+        if (capability === "driver") {
+          setDriverCapStatus(nextStatus);
+          setDriverCapReason("");
+        } else {
+          setRiderCapStatus(nextStatus);
+          setRiderCapReason("");
+        }
+
+        setFeedback({ type: "success", message: res.message });
+        clearFeedbackAfterDelay();
+      } catch (err) {
+        setFeedback({
+          type: "error",
+          message:
+            err instanceof Error
+              ? err.message
+              : `Failed to update ${capability} capability`,
         });
       }
     });
@@ -717,6 +814,210 @@ export default function SuperAdminUserControl({
               {isPending ? "Revoking..." : "Revoke All Active Sessions"}
             </button>
           </div>
+        </div>
+
+        {/* Panel 6: Independent Vendor Operational Capability */}
+        <div className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
+          <div className="flex items-center gap-2 border-b border-slate-100 pb-3">
+            <Store className="h-4 w-4 text-emerald-600" />
+            <h4 className="text-sm font-bold text-slate-900">
+              Vendor Operational Capability
+            </h4>
+          </div>
+
+          <p className="text-xs text-slate-500">
+            Explicitly grant, suspend, or revoke merchant marketplace capability
+            independently of the user&apos;s platform role. Never changes or
+            removes administrative roles.
+          </p>
+
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-medium text-slate-600">
+              Vendor Capability State:
+            </span>
+            <StatusBadge
+              status={vendorCapStatus === "none" ? "inactive" : vendorCapStatus}
+            />
+          </div>
+
+          <div className="space-y-3">
+            <input
+              type="text"
+              value={vendorCapReason}
+              onChange={(e) => setVendorCapReason(e.target.value)}
+              placeholder="Audit reason (required to suspend or revoke)"
+              className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs focus:border-emerald-500 focus:outline-hidden"
+            />
+
+            <div className="flex flex-wrap gap-2">
+              {vendorCapStatus !== "active" && (
+                <button
+                  type="button"
+                  onClick={() => handleVendorCapabilityChange("active")}
+                  disabled={isPending}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-emerald-700 disabled:opacity-50"
+                >
+                  <CheckCircle2 className="h-3.5 w-3.5" />
+                  Grant / Activate Vendor
+                </button>
+              )}
+
+              {vendorCapStatus === "active" && (
+                <button
+                  type="button"
+                  onClick={() => handleVendorCapabilityChange("suspended")}
+                  disabled={isPending}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2 text-xs font-semibold text-amber-800 transition hover:bg-amber-100 disabled:opacity-50"
+                >
+                  <AlertTriangle className="h-3.5 w-3.5" />
+                  Suspend Vendor Capability
+                </button>
+              )}
+
+              {vendorCapStatus !== "none" && vendorCapStatus !== "revoked" && (
+                <button
+                  type="button"
+                  onClick={() => handleVendorCapabilityChange("revoked")}
+                  disabled={isPending}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-rose-300 bg-rose-50 px-3.5 py-2 text-xs font-semibold text-rose-700 transition hover:bg-rose-100 disabled:opacity-50"
+                >
+                  <Ban className="h-3.5 w-3.5" />
+                  Revoke Vendor Capability
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* Independent Driver and Dispatch Rider Capabilities */}
+        <div className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
+          <div className="flex items-center gap-2 border-b border-slate-100 pb-3">
+            <Truck className="h-4 w-4 text-sky-700" />
+            <h4 className="text-sm font-bold text-slate-900">
+              Driver & Dispatch Rider Capabilities
+            </h4>
+          </div>
+
+          <p className="text-xs text-slate-500">
+            These capabilities are independent of platform and Logistics staff
+            roles. Activation requires an existing matching, verified driver
+            profile with active employment. Capability changes never approve an
+            application, verify identity, or change availability.
+          </p>
+
+          {!user.operationalCapabilitiesAvailable && (
+            <p className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800">
+              Capability records are currently unavailable. Changes are disabled
+              until the authoritative database records can be loaded.
+            </p>
+          )}
+
+          {[
+            {
+              capability: "driver" as const,
+              label: "Driver",
+              status: driverCapStatus,
+              setReason: setDriverCapReason,
+              reason: driverCapReason,
+            },
+            {
+              capability: "rider" as const,
+              label: "Dispatch Rider",
+              status: riderCapStatus,
+              setReason: setRiderCapReason,
+              reason: riderCapReason,
+            },
+          ].map((item) => {
+            const recordedReason = capabilityReasons[item.capability];
+
+            return (
+              <div
+                key={item.capability}
+                className="space-y-3 rounded-xl border border-slate-200 p-4"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-sm font-semibold text-slate-800">
+                    {item.label}
+                  </span>
+                  <StatusBadge
+                    status={item.status === "none" ? "inactive" : item.status}
+                  />
+                </div>
+
+                {recordedReason && (
+                  <p className="text-xs text-slate-500">
+                    Recorded reason: {recordedReason}
+                  </p>
+                )}
+
+                <input
+                  type="text"
+                  value={item.reason}
+                  onChange={(event) => item.setReason(event.target.value)}
+                  placeholder="Audit reason (required to suspend or revoke)"
+                  disabled={isPending || !user.operationalCapabilitiesAvailable}
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs focus:border-sky-500 focus:outline-hidden disabled:opacity-50"
+                />
+
+                <div className="flex flex-wrap gap-2">
+                  {item.status !== "active" && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleDriverCapabilityChange(item.capability, "active")
+                      }
+                      disabled={
+                        isPending || !user.operationalCapabilitiesAvailable
+                      }
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-2 text-xs font-semibold text-white transition hover:bg-emerald-700 disabled:opacity-50"
+                    >
+                      <CheckCircle2 className="h-3.5 w-3.5" />
+                      Activate {item.label}
+                    </button>
+                  )}
+
+                  {item.status === "active" && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleDriverCapabilityChange(
+                          item.capability,
+                          "suspended",
+                        )
+                      }
+                      disabled={
+                        isPending ||
+                        !user.operationalCapabilitiesAvailable ||
+                        item.reason.trim().length < 5
+                      }
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-800 transition hover:bg-amber-100 disabled:opacity-50"
+                    >
+                      <AlertTriangle className="h-3.5 w-3.5" />
+                      Suspend
+                    </button>
+                  )}
+
+                  {item.status !== "none" && item.status !== "revoked" && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleDriverCapabilityChange(item.capability, "revoked")
+                      }
+                      disabled={
+                        isPending ||
+                        !user.operationalCapabilitiesAvailable ||
+                        item.reason.trim().length < 5
+                      }
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-rose-300 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700 transition hover:bg-rose-100 disabled:opacity-50"
+                    >
+                      <Ban className="h-3.5 w-3.5" />
+                      Revoke
+                    </button>
+                  )}
+                </div>
+              </div>
+            );
+          })}
         </div>
       </div>
 

@@ -3,7 +3,7 @@ import { client } from "@/sanity/lib/client";
 import { requirePermission } from "@/lib/guards";
 import { permissions } from "@/lib/permissions";
 import { requireVendorProductOwnership } from "@/lib/vendorOwnershipGuard";
-import { getCurrentVendor } from "@/lib/vendor";
+import { requireApprovedVendor } from "@/lib/vendor";
 import {
   validateVendorProductInput,
   type VendorProductInput,
@@ -14,14 +14,8 @@ export const updateVendorProduct = async (
   data: VendorProductInput,
 ) => {
   await requirePermission(permissions.products_update);
+  const vendor = await requireApprovedVendor();
   await requireVendorProductOwnership(productId);
-  const vendor = await getCurrentVendor();
-  if (!vendor) {
-    throw new Error("Vendor not found");
-  }
-  if (vendor.status !== "approved") {
-    throw new Error("Unauthorized");
-  }
   const isValid = validateVendorProductInput(data);
   if (!isValid) {
     throw new Error("Invalid product data");

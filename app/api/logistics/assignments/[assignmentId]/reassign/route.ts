@@ -1,11 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
-import { clerkClient } from "@clerk/nextjs/server";
+import { isClerkUserActive } from "@/lib/clerkAccount";
 
 import { authenticateMobileRequest } from "@/lib/mobileAuth";
 import { getCorsHeaders } from "@/lib/cors";
 import { getLogisticsAuthorization } from "@/lib/logistics/authorization";
 import { permissions } from "@/lib/permissions";
 import { supabaseAdmin } from "@/lib/supabase/admin";
+import { checkAssignmentTargetDriverAccount } from "@/lib/logistics/assignmentSecurity";
 
 export const runtime = "nodejs";
 
@@ -28,12 +29,7 @@ function jsonError(message: string, status: number, headers: HeadersInit) {
   return NextResponse.json({ error: message }, { status, headers });
 }
 
-async function ensureActiveClerkUser(userId: string): Promise<boolean> {
-  const clerk = await clerkClient();
-  const user = await clerk.users.getUser(userId);
 
-  return !user.banned && !user.locked;
-}
 
 type RouteContext = {
   params: Promise<{
@@ -66,7 +62,7 @@ export async function POST(request: NextRequest, context: RouteContext) {
 
     const userId = authenticatedUser.userId;
 
-    if (!(await ensureActiveClerkUser(userId))) {
+    if (!(await isClerkUserActive(userId))) {
       return jsonError(
         "Your account is not permitted to perform this action.",
         403,
@@ -79,10 +75,7 @@ export async function POST(request: NextRequest, context: RouteContext) {
       permissions.logistics_assignments_manage,
     );
 
-    if (
-      !authorization.allowed ||
-      authorization.logisticsRoles.includes("driver")
-    ) {
+    if (!authorization.allowed) {
       return jsonError(
         "You do not have permission to reassign shipments.",
         403,
@@ -105,7 +98,18 @@ export async function POST(request: NextRequest, context: RouteContext) {
     const newDriverId = body.driver_id;
     const newVehicleId = body.vehicle_id;
 
-    if (!UUID_PATTERN.test(String(newDriverId ?? ""))) {
+    if (
+      typeof newDriverId !== "string" ||
+      typeof newVehicleId !== "string"
+    ) {
+      return jsonError(
+        "Valid replacement driver and vehicle IDs are required.",
+        400,
+        headers,
+      );
+    }
+
+    if (!UUID_PATTERN.test(newDriverId)) {
       return jsonError(
         "A valid replacement driver ID is required.",
         400,
@@ -113,13 +117,32 @@ export async function POST(request: NextRequest, context: RouteContext) {
       );
     }
 
-    if (!UUID_PATTERN.test(String(newVehicleId ?? ""))) {
+    if (!UUID_PATTERN.test(newVehicleId)) {
       return jsonError(
         "A valid replacement vehicle ID is required.",
         400,
         headers,
       );
     }
+
+    const targetDriverAccount = await checkAssignmentTargetDriverAccount(newDriverId);
+
+    if (targetDriverAccount === "unavailable") {
+      return jsonError(
+        "The selected driver's account could not be verified. Please try again.",
+        503,
+        headers,
+      );
+    }
+
+    if (targetDriverAccount !== "active") {
+      return jsonError(
+        "The selected driver is not eligible for assignment.",
+        422,
+        headers,
+      );
+    }
+
 
     const reason = optionalString(body.reason);
 

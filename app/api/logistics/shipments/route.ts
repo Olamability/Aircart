@@ -305,10 +305,7 @@ export async function POST(request: NextRequest) {
         permissions.logistics_shipments_manage,
       );
 
-      if (
-        authorization.role !== "customer" &&
-        !authorization.allowed
-      ) {
+      if (authorization.role !== "customer" && !authorization.allowed) {
         return NextResponse.json(
           {
             error:
@@ -441,10 +438,10 @@ export async function GET(request: NextRequest) {
       permissions.logistics_shipments_view,
     );
 
-    // Drivers must not receive unrestricted operational shipment lists.
-    const isDriver = authorization.logisticsRoles.includes("driver");
-
-    if (authorization.allowed && !isDriver) {
+    // Only platform-authorized users and Logistics staff may view the
+    // unrestricted operational shipment list. Driver/rider capabilities
+    // do not grant staff-wide shipment visibility.
+    if (authorization.staffAllowed) {
       const { data, error } = await supabaseAdmin
         .from("logistics_shipments")
         .select("*")

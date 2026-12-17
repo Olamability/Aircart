@@ -112,7 +112,11 @@ export default function DeliveryZonesManager() {
   }, [getToken, isLoaded, isSignedIn]);
 
   useEffect(() => {
-    void loadZones();
+    const timeout = window.setTimeout(() => {
+      void loadZones();
+    }, 0);
+
+    return () => window.clearTimeout(timeout);
   }, [loadZones, refreshKey]);
 
   function openCreateDialog() {

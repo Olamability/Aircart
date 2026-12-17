@@ -1,6 +1,11 @@
 import { auth, clerkClient } from "@clerk/nextjs/server";
-import { rolePermissions, logisticsRolePermissions } from "./permissions";
+import {
+  rolePermissions,
+  logisticsRolePermissions,
+  type OperationalCapability,
+} from "./permissions";
 import { client as sanityClient } from "@/sanity/lib/client";
+import { getUserOperationalCapabilitiesSummary } from "./capabilities";
 
 export type Role = keyof typeof rolePermissions;
 
@@ -126,6 +131,15 @@ export interface ClerkUserData {
 
   // Additional Logistics operational roles
   logisticsRoles: LogisticsRole[];
+
+  // Active capabilities from the authoritative database records.
+  operationalCapabilities?: OperationalCapability[];
+  operationalCapabilityRecords?: Array<{
+    capability: OperationalCapability;
+    status: "active" | "suspended" | "revoked";
+    statusReason: string | null;
+  }>;
+  operationalCapabilitiesAvailable?: boolean;
 
   banned: boolean;
   locked: boolean;
@@ -427,12 +441,48 @@ export const getSuperAdminUserDetail = async (userId: string) => {
   try {
     const clerk = await clerkClient();
 
-    const [user, sessions] = await Promise.all([
-      executeWithRetry(() => clerk.users.getUser(userId)),
-      executeWithRetry(() => clerk.sessions.getSessionList({ userId })).catch(
-        () => ({ data: [] }),
-      ),
-    ]);
+    const [user, sessions, sanityData, capabilitiesSummary] = await Promise.all(
+      [
+        executeWithRetry(() => clerk.users.getUser(userId)),
+        executeWithRetry(() => clerk.sessions.getSessionList({ userId })).catch(
+          () => ({ data: [] }),
+        ),
+        sanityClient.fetch(
+          `{
+        "orders": *[_type == "order" && (clerkUserId == $userId)] | order(createdAt desc) {
+          _id,
+          orderNumber,
+          totalPrice,
+          currency,
+          status,
+          paymentStatus,
+          paymentReference,
+          orderDate,
+          createdAt,
+          "itemCount": count(products)
+        },
+        "vendor": *[_type == "vendor" && (clerkUserId == $userId)][0] {
+          _id,
+          businessName,
+          slug,
+          status,
+          email,
+          description,
+          createdAt,
+          "productCount": count(*[_type == "product" && vendor._ref == ^._id])
+        }
+      }`,
+          { userId },
+        ),
+        getUserOperationalCapabilitiesSummary(userId).catch(() => ({
+          records: [],
+          metadataCapabilities: [],
+          effectiveVendorStatus: "none" as const,
+          isLegacyVendorRole: false,
+          isAvailable: false,
+        })),
+      ],
+    );
 
     const email = user.emailAddresses?.[0]?.emailAddress || "";
 
@@ -474,6 +524,17 @@ export const getSuperAdminUserDetail = async (userId: string) => {
       imageUrl: user.imageUrl,
       role,
       logisticsRoles: assignedLogisticsRoles,
+      operationalCapabilities: capabilitiesSummary.records
+        .filter((record) => record.status === "active")
+        .map((record) => record.capability),
+      operationalCapabilityRecords: capabilitiesSummary.records.map(
+        (record) => ({
+          capability: record.capability,
+          status: record.status,
+          statusReason: record.status_reason,
+        }),
+      ),
+      operationalCapabilitiesAvailable: capabilitiesSummary.isAvailable,
       banned: Boolean(user.banned),
       locked: Boolean(user.locked),
       verificationStatus,
@@ -485,9 +546,11 @@ export const getSuperAdminUserDetail = async (userId: string) => {
       auditLog,
     };
 
-    const sanityData = await sanityClient.fetch(
-      `{
-        "orders": *[_type == "order" && (clerkUserId == $userId || customerEmail == $email)] | order(createdAt desc) {
+    const extraEmailSanityData =
+      email && !sanityData.orders?.length && !sanityData.vendor
+        ? await sanityClient.fetch(
+            `{
+        "orders": *[_type == "order" && customerEmail == $email] | order(createdAt desc) {
           _id,
           orderNumber,
           totalPrice,
@@ -499,7 +562,7 @@ export const getSuperAdminUserDetail = async (userId: string) => {
           createdAt,
           "itemCount": count(products)
         },
-        "vendor": *[_type == "vendor" && (clerkUserId == $userId || email == $email)][0] {
+        "vendor": *[_type == "vendor" && email == $email][0] {
           _id,
           businessName,
           slug,
@@ -510,10 +573,18 @@ export const getSuperAdminUserDetail = async (userId: string) => {
           "productCount": count(*[_type == "product" && vendor._ref == ^._id])
         }
       }`,
-      { userId, email },
-    );
+            { email },
+          )
+        : sanityData;
 
-    const totalSpend = (sanityData.orders || []).reduce(
+    const mergedOrders =
+      sanityData.orders?.length > 0
+        ? sanityData.orders
+        : extraEmailSanityData.orders || [];
+    const mergedVendor =
+      sanityData.vendor || extraEmailSanityData.vendor || null;
+
+    const totalSpend = mergedOrders.reduce(
       (
         acc: number,
         o: {
@@ -534,9 +605,10 @@ export const getSuperAdminUserDetail = async (userId: string) => {
     return {
       user: userData,
       activeSessionsCount: sessions.data?.length || 0,
-      orders: sanityData.orders || [],
+      orders: mergedOrders,
       totalSpend,
-      vendor: sanityData.vendor || null,
+      vendor: mergedVendor,
+      vendorCapabilityStatus: capabilitiesSummary.effectiveVendorStatus,
       isAvailable: true,
     };
   } catch (error) {

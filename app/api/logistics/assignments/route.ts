@@ -1,11 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
-import { clerkClient } from "@clerk/nextjs/server";
+import { isClerkUserActive } from "@/lib/clerkAccount";
 
 import { authenticateMobileRequest } from "@/lib/mobileAuth";
 import { getCorsHeaders } from "@/lib/cors";
 import { getLogisticsAuthorization } from "@/lib/logistics/authorization";
+import { getDriverOperationalCapabilityForUser } from "@/lib/capabilities";
 import { permissions } from "@/lib/permissions";
 import { supabaseAdmin } from "@/lib/supabase/admin";
+import { checkAssignmentTargetDriverAccount } from "@/lib/logistics/assignmentSecurity";
 
 export const runtime = "nodejs";
 
@@ -32,12 +34,7 @@ function jsonError(message: string, status: number, headers: HeadersInit) {
   return NextResponse.json({ error: message }, { status, headers });
 }
 
-async function ensureActiveClerkUser(userId: string): Promise<boolean> {
-  const clerk = await clerkClient();
-  const user = await clerk.users.getUser(userId);
 
-  return !user.banned && !user.locked;
-}
 
 export async function OPTIONS(request: NextRequest) {
   return new NextResponse(null, {
@@ -68,7 +65,7 @@ export async function GET(request: NextRequest) {
 
     const userId = authenticatedUser.userId;
 
-    if (!(await ensureActiveClerkUser(userId))) {
+    if (!(await isClerkUserActive(userId))) {
       return jsonError(
         "Your account is not permitted to perform this action.",
         403,
@@ -81,35 +78,30 @@ export async function GET(request: NextRequest) {
       permissions.logistics_assignments_view,
     );
 
-    const isDriver = authorization.logisticsRoles.includes("driver");
-
     let driverId: string | undefined;
 
-    // Drivers must always be restricted to their own assignments,
-    // even if they also have another operational role.
-    if (isDriver) {
-      const { data: driver, error: driverError } = await supabaseAdmin
-        .from("logistics_drivers")
-        .select("id")
-        .eq("clerk_user_id", userId)
-        .eq("employment_status", "active")
-        .maybeSingle();
+    // Explicit staff permission retains staff-wide assignment visibility.
+    // Otherwise, an operational driver/rider may only see their own records.
+    if (!authorization.allowed) {
+      const capability = await getDriverOperationalCapabilityForUser(userId);
 
-      if (driverError) {
-        throw driverError;
+      if (capability.resolutionError) {
+        return jsonError(
+          "Driver access could not be verified right now. Please try again.",
+          503,
+          headers,
+        );
       }
 
-      if (!driver) {
-        return jsonError("An active driver profile is required.", 403, headers);
+      if (!capability.authorized || !capability.driverId) {
+        return jsonError(
+          "You do not have permission to view assignments.",
+          403,
+          headers,
+        );
       }
 
-      driverId = driver.id;
-    } else if (!authorization.allowed) {
-      return jsonError(
-        "You do not have permission to view assignments.",
-        403,
-        headers,
-      );
+      driverId = capability.driverId;
     }
 
     const searchParams = request.nextUrl.searchParams;
@@ -208,7 +200,7 @@ export async function POST(request: NextRequest) {
 
     const userId = authenticatedUser.userId;
 
-    if (!(await ensureActiveClerkUser(userId))) {
+    if (!(await isClerkUserActive(userId))) {
       return jsonError(
         "Your account is not permitted to perform this action.",
         403,
@@ -221,10 +213,7 @@ export async function POST(request: NextRequest) {
       permissions.logistics_assignments_manage,
     );
 
-    if (
-      !authorization.allowed ||
-      authorization.logisticsRoles.includes("driver")
-    ) {
+    if (!authorization.allowed) {
       return jsonError(
         "You do not have permission to create assignments.",
         403,
@@ -249,6 +238,25 @@ export async function POST(request: NextRequest) {
         headers,
       );
     }
+
+    const targetDriverAccount = await checkAssignmentTargetDriverAccount(driverId);
+
+    if (targetDriverAccount === "unavailable") {
+      return jsonError(
+        "The selected driver's account could not be verified. Please try again.",
+        503,
+        headers,
+      );
+    }
+
+    if (targetDriverAccount !== "active") {
+      return jsonError(
+        "The selected driver is not eligible for assignment.",
+        422,
+        headers,
+      );
+    }
+
 
     const priority = body.priority === undefined ? "normal" : body.priority;
 

@@ -1,6 +1,6 @@
-
 import { auth } from "@clerk/nextjs/server";
 import { client } from "@/sanity/lib/client";
+import { requireVendorCapability } from "@/lib/capabilities";
 
 export const getCurrentVendor = async () => {
   const { userId } = await auth();
@@ -49,6 +49,8 @@ export const getCurrentVendor = async () => {
 };
 
 export const requireApprovedVendor = async () => {
+  await requireVendorCapability();
+
   const vendor = await getCurrentVendor();
 
   if (!vendor) {

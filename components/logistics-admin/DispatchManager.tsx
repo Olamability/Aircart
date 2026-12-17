@@ -5,6 +5,7 @@ import { useAuth } from "@clerk/nextjs";
 import {
   AlertCircle,
   ArrowLeft,
+  Ban,
   ChevronLeft,
   ChevronRight,
   Clock,
@@ -197,6 +198,7 @@ export default function DispatchManager() {
   const [detailLoading, setDetailLoading] = useState(false);
   const [error, setError] = useState("");
   const [refreshKey, setRefreshKey] = useState(0);
+  const [cancellingAssignmentId, setCancellingAssignmentId] = useState<string | null>(null);
 
   // Fetch the dispatch queue.
   // State updates happen only after asynchronous work has started.
@@ -345,6 +347,80 @@ export default function DispatchManager() {
     },
     [getToken],
   );
+
+  async function cancelAssignment(assignment: AssignmentSummary) {
+    const dispatchId = selectedDispatch?.id;
+
+    if (!dispatchId || !["offered", "acknowledged"].includes(assignment.status)) {
+      return;
+    }
+
+    const reason = window.prompt(
+      "Enter the reason for cancelling this assignment:",
+      "Test-only assignment cleanup.",
+    );
+
+    if (reason === null) return;
+
+    const trimmedReason = reason.trim();
+
+    if (!trimmedReason) {
+      setError("A cancellation reason is required.");
+      return;
+    }
+
+    if (trimmedReason.length > 1000) {
+      setError("The cancellation reason cannot exceed 1,000 characters.");
+      return;
+    }
+
+    const confirmed = window.confirm(
+      "Cancel this assignment? The shipment will return to awaiting assignment. Its payment will not be cancelled or refunded.",
+    );
+
+    if (!confirmed) return;
+
+    setCancellingAssignmentId(assignment.id);
+    setError("");
+
+    try {
+      const token = await getToken();
+
+      if (!token) {
+        throw new Error("Your session could not be verified. Sign in again.");
+      }
+
+      const response = await fetch(
+        `/api/logistics/assignments/${encodeURIComponent(assignment.id)}/cancel`,
+        {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${token}`,
+            "Content-Type": "application/json",
+            Accept: "application/json",
+          },
+          body: JSON.stringify({ reason: trimmedReason }),
+        },
+      );
+
+      const result = await response.json();
+
+      if (!response.ok) {
+        throw new Error(result.error || "Unable to cancel this assignment.");
+      }
+
+      setRefreshKey((current) => current + 1);
+      await openDispatch(dispatchId);
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Unable to cancel this assignment.",
+      );
+    } finally {
+      setCancellingAssignmentId(null);
+    }
+  }
 
   function applyFilters() {
     setLoading(true);
@@ -651,6 +727,25 @@ export default function DispatchManager() {
                       </div>
                     )}
                   </div>
+
+                  {["offered", "acknowledged"].includes(assignment.status) && (
+                    <div className="mt-4 flex justify-end border-t border-slate-100 pt-4">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => cancelAssignment(assignment)}
+                        disabled={
+                          detailLoading || cancellingAssignmentId !== null
+                        }
+                      >
+                        <Ban className="mr-2 h-4 w-4" />
+                        {cancellingAssignmentId === assignment.id
+                          ? "Cancelling..."
+                          : "Cancel assignment"}
+                      </Button>
+                    </div>
+                  )}
                 </div>
               ))}
             </div>

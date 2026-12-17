@@ -2,6 +2,8 @@ import { auth } from "@clerk/nextjs/server";
 import { redirect } from "next/navigation";
 
 import DispatchManager from "@/components/logistics-admin/DispatchManager";
+import DispatchAssignmentWorkbench from "@/components/logistics-admin/DispatchAssignmentWorkbench";
+
 import { getLogisticsAuthorization } from "@/lib/logistics/authorization";
 import { permissions } from "@/lib/permissions";
 
@@ -19,12 +21,21 @@ export default async function LogisticsDispatchPage() {
     permissions.logistics_dispatch_view,
   );
 
-  if (
-    !authorization.allowed ||
-    authorization.logisticsRoles.includes("driver")
-  ) {
+  if (!authorization.staffAllowed) {
     redirect("/logistics-admin");
   }
 
-  return <DispatchManager />;
+  const assignmentAuthorization = await getLogisticsAuthorization(
+    userId,
+    permissions.logistics_assignments_manage,
+  );
+
+  const canManageAssignments = assignmentAuthorization.staffAllowed;
+
+  return (
+    <div className="space-y-6">
+      {canManageAssignments && <DispatchAssignmentWorkbench />}
+      <DispatchManager />
+    </div>
+  );
 }

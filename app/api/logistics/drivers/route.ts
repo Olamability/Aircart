@@ -17,6 +17,7 @@ interface DriverCreateBody extends JsonObject {
   first_name?: unknown;
   last_name?: unknown;
   phone?: unknown;
+  driver_type?: unknown;
 }
 
 interface DriverRecord {
@@ -25,8 +26,12 @@ interface DriverRecord {
   first_name: string;
   last_name: string;
   phone: string | null;
+  driver_type: "driver" | "rider";
   verification_status: string;
+  verification_notes?: string | null;
+  verification_expires_at?: string | null;
   employment_status: string;
+  employment_notes?: string | null;
   availability_status: string;
   created_at: string;
   updated_at: string;
@@ -42,18 +47,6 @@ function cleanString(value: unknown): string {
 
 function jsonError(message: string, status: number, headers: HeadersInit) {
   return NextResponse.json({ error: message }, { status, headers });
-}
-
-function getLogisticsRoles(metadata: Record<string, unknown>): string[] {
-  const value = metadata.logisticsRoles;
-
-  return Array.isArray(value)
-    ? [
-        ...new Set(
-          value.filter((role): role is string => typeof role === "string"),
-        ),
-      ]
-    : [];
 }
 
 async function authenticateRequest(request: NextRequest) {
@@ -128,7 +121,7 @@ export async function GET(request: NextRequest) {
       return jsonError("Search query is too long.", 400, headers);
     }
 
-    const { data: drivers, error: driversError } = await supabaseAdmin
+    let { data: drivers, error: driversError } = await supabaseAdmin
       .from("logistics_drivers")
       .select(
         [
@@ -137,8 +130,12 @@ export async function GET(request: NextRequest) {
           "first_name",
           "last_name",
           "phone",
+          "driver_type",
           "verification_status",
+          "verification_notes",
+          "verification_expires_at",
           "employment_status",
+          "employment_notes",
           "availability_status",
           "created_at",
           "updated_at",
@@ -148,8 +145,181 @@ export async function GET(request: NextRequest) {
       .limit(200);
 
     if (driversError) {
+      const errorText = [
+        driversError.message,
+        driversError.details,
+        driversError.hint,
+      ]
+        .filter(Boolean)
+        .join(" ");
+
+      const missingExpiryColumn =
+        ["42703", "PGRST204"].includes(driversError.code ?? "") &&
+        errorText.includes("verification_expires_at");
+
+      if (!missingExpiryColumn) {
+        throw driversError;
+      }
+
+      console.info(
+        "Driver listing is using the pre-Stage-4 schema; verification expiry is unavailable.",
+      );
+
+      const legacyResult = await supabaseAdmin
+        .from("logistics_drivers")
+        .select(
+          [
+            "id",
+            "clerk_user_id",
+            "first_name",
+            "last_name",
+            "phone",
+            "driver_type",
+            "verification_status",
+            "verification_notes",
+            "employment_status",
+            "employment_notes",
+            "availability_status",
+            "created_at",
+            "updated_at",
+          ].join(","),
+        )
+        .order("created_at", { ascending: false })
+        .limit(200);
+
+      drivers = legacyResult.data;
+      driversError = legacyResult.error;
+    }
+
+    if (driversError) {
       throw driversError;
     }
+
+    const driverRows = (drivers ?? []) as unknown as DriverRecord[];
+    const driverClerkIds = [
+      ...new Set(driverRows.map((driver) => driver.clerk_user_id)),
+    ];
+    const driverIds = driverRows.map((driver) => driver.id);
+
+    const capabilityMap = new Map<
+      string,
+      { status: string; reason: string | null }
+    >();
+    const activeAssignmentDriverIds = new Set<string>();
+    const restrictedClerkUserIds = new Set<string>();
+    const unknownClerkUserIds = new Set<string>();
+    let capabilitySchemaAvailable = true;
+
+    if (driverIds.length > 0) {
+      const [capResult, assignmentResult] = await Promise.all([
+        supabaseAdmin
+          .from("platform_user_capabilities")
+          .select("clerk_user_id, capability, status, status_reason")
+          .in("clerk_user_id", driverClerkIds)
+          .in("capability", ["driver", "rider"]),
+        supabaseAdmin
+          .from("logistics_assignments")
+          .select("driver_id")
+          .in("driver_id", driverIds)
+          .in("status", ["offered", "acknowledged"]),
+      ]);
+
+      if (assignmentResult.error) {
+        throw assignmentResult.error;
+      }
+
+      if (capResult.error) {
+        const capabilityErrorText = [
+          capResult.error.message,
+          capResult.error.details,
+          capResult.error.hint,
+        ]
+          .filter(Boolean)
+          .join(" ");
+
+        const missingCapabilityTable =
+          ["PGRST205", "42P01"].includes(capResult.error.code ?? "") &&
+          capabilityErrorText.includes("platform_user_capabilities");
+
+        if (!missingCapabilityTable) {
+          throw capResult.error;
+        }
+
+        capabilitySchemaAvailable = false;
+        console.info(
+          "Driver listing is continuing without operational capability data because the capability-enforcement schema is unavailable.",
+        );
+      }
+
+      for (const row of capResult.data ?? []) {
+        capabilityMap.set(`${row.clerk_user_id}:${row.capability}`, {
+          status: row.status,
+          reason: row.status_reason ?? null,
+        });
+      }
+
+      for (const row of assignmentResult.data ?? []) {
+        activeAssignmentDriverIds.add(row.driver_id);
+      }
+
+      for (let i = 0; i < driverClerkIds.length; i += 100) {
+        const chunk = driverClerkIds.slice(i, i + 100);
+
+        try {
+          const batch = await clerk.users.getUserList({
+            userId: chunk,
+            limit: chunk.length,
+          });
+
+          const returnedIds = new Set<string>();
+
+          for (const clerkUser of batch.data) {
+            returnedIds.add(clerkUser.id);
+
+            if (clerkUser.banned || clerkUser.locked) {
+              restrictedClerkUserIds.add(clerkUser.id);
+            }
+          }
+
+          for (const id of chunk) {
+            if (!returnedIds.has(id)) {
+              unknownClerkUserIds.add(id);
+            }
+          }
+        } catch (clerkErr) {
+          for (const id of chunk) {
+            unknownClerkUserIds.add(id);
+          }
+
+          console.warn(
+            "Unable to verify Clerk restriction state for a driver batch:",
+            clerkErr,
+          );
+        }
+      }
+    }
+
+    const enrichedDrivers = driverRows.map((driver) => {
+      const cap = capabilityMap.get(
+        `${driver.clerk_user_id}:${driver.driver_type}`,
+      );
+
+      return {
+        ...driver,
+        capability_status: capabilitySchemaAvailable
+          ? cap?.status ?? "none"
+          : "unavailable",
+        capability_reason: cap?.reason ?? null,
+        has_active_assignment: activeAssignmentDriverIds.has(driver.id),
+        account_restriction_status: restrictedClerkUserIds.has(
+          driver.clerk_user_id,
+        )
+          ? "restricted"
+          : unknownClerkUserIds.has(driver.clerk_user_id)
+            ? "unknown"
+            : "unrestricted",
+      };
+    });
 
     const manageAuthorization = await requireDriverPermission(
       userId,
@@ -168,8 +338,6 @@ export async function GET(request: NextRequest) {
     // Do not expose the Clerk user directory to view-only staff.
     // Require a search term to avoid unnecessarily listing accounts.
     if (manageAuthorization.allowed && search.length >= 2) {
-      const driverRows = (drivers ?? []) as unknown as DriverRecord[];
-
       const linkedUserIds = new Set(
         driverRows.map((driver) => driver.clerk_user_id),
       );
@@ -199,9 +367,10 @@ export async function GET(request: NextRequest) {
 
     return NextResponse.json(
       {
-        drivers: drivers ?? [],
+        drivers: enrichedDrivers,
         eligible_users: eligibleUsers,
         can_manage: manageAuthorization.allowed,
+        capability_schema_available: capabilitySchemaAvailable,
       },
       { status: 200, headers },
     );
@@ -228,7 +397,6 @@ export async function POST(request: NextRequest) {
 
   let createdDriverId: string | null = null;
   let targetUserId: string | null = null;
-  let roleWasAdded = false;
 
   try {
     const authenticated = await authenticateRequest(request);
@@ -244,10 +412,7 @@ export async function POST(request: NextRequest) {
       permissions.logistics_drivers_manage,
     );
 
-    if (
-      !authorization.allowed ||
-      authorization.logisticsRoles.includes("driver")
-    ) {
+    if (!authorization.allowed) {
       return jsonError(
         "You do not have permission to onboard drivers.",
         403,
@@ -268,6 +433,7 @@ export async function POST(request: NextRequest) {
     const firstName = cleanString(payload.first_name);
     const lastName = cleanString(payload.last_name);
     const phone = cleanString(payload.phone);
+    const driverType = payload.driver_type;
 
     if (!targetUserId || targetUserId.length > 255) {
       return jsonError("A valid Clerk user ID is required.", 400, headers);
@@ -294,6 +460,10 @@ export async function POST(request: NextRequest) {
       (phone.length > 0 && !/^[+()\d\s.-]+$/.test(phone))
     ) {
       return jsonError("Enter a valid phone number.", 400, headers);
+    }
+
+    if (driverType !== "driver" && driverType !== "rider") {
+      return jsonError("Select either Driver or Dispatch rider.", 400, headers);
     }
 
     // Confirm that the target account exists and is not restricted.
@@ -328,15 +498,6 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const existingMetadata = {
-      ...(targetUser.publicMetadata as Record<string, unknown>),
-    };
-
-    const previousRoles = getLogisticsRoles(existingMetadata);
-    const nextRoles = previousRoles.includes("driver")
-      ? previousRoles
-      : [...previousRoles, "driver"];
-
     // Create the profile first. Database defaults deliberately
     // leave verification and employment pending and availability off.
     const { data: driver, error: insertError } = await supabaseAdmin
@@ -346,6 +507,7 @@ export async function POST(request: NextRequest) {
         first_name: firstName,
         last_name: lastName,
         phone: phone || null,
+        driver_type: driverType,
       })
       .select(
         [
@@ -354,6 +516,7 @@ export async function POST(request: NextRequest) {
           "first_name",
           "last_name",
           "phone",
+          "driver_type",
           "verification_status",
           "employment_status",
           "availability_status",
@@ -379,27 +542,6 @@ export async function POST(request: NextRequest) {
 
     createdDriverId = createdDriver.id;
 
-    // Add the operational role while preserving all other metadata.
-    if (!previousRoles.includes("driver")) {
-      await clerk.users.updateUserMetadata(targetUserId, {
-        publicMetadata: {
-          ...existingMetadata,
-          logisticsRoles: nextRoles,
-        },
-      });
-
-      roleWasAdded = true;
-    }
-
-    // Existing sessions may have stale Clerk claims.
-    const sessions = await clerk.sessions.getSessionList({
-      userId: targetUserId,
-    });
-
-    await Promise.all(
-      sessions.data.map((session) => clerk.sessions.revokeSession(session.id)),
-    );
-
     // Record the onboarding operation in the append-only
     // Logistics operational audit table.
     const { error: auditError } = await supabaseAdmin
@@ -418,6 +560,7 @@ export async function POST(request: NextRequest) {
           verification_status: createdDriver.verification_status,
           employment_status: createdDriver.employment_status,
           availability_status: createdDriver.availability_status,
+          driver_type: createdDriver.driver_type,
         },
         metadata: {
           source: "logistics_admin_driver_onboarding",
@@ -432,41 +575,13 @@ export async function POST(request: NextRequest) {
     return NextResponse.json(
       {
         success: true,
-        message:
-          "Driver profile created. Verification and operational approval are still required.",
+        message: `${driverType === "driver" ? "Driver" : "Dispatch rider"} profile created. Verification and operational approval are still required.`,
         driver: createdDriver,
       },
       { status: 201, headers },
     );
   } catch (error) {
     console.error("Logistics driver onboarding failed:", error);
-
-    // Compensating rollback: remove only the role this operation
-    // introduced, preserving other metadata fields.
-    if (targetUserId && roleWasAdded) {
-      try {
-        const client = await clerkClient();
-        const currentUser = await client.users.getUser(targetUserId);
-
-        const currentMetadata = {
-          ...(currentUser.publicMetadata as Record<string, unknown>),
-        };
-
-        const currentRoles = getLogisticsRoles(currentMetadata);
-
-        await client.users.updateUserMetadata(targetUserId, {
-          publicMetadata: {
-            ...currentMetadata,
-            logisticsRoles: currentRoles.filter((role) => role !== "driver"),
-          },
-        });
-      } catch (rollbackError) {
-        console.error(
-          "Driver role rollback failed. Manual review is required:",
-          rollbackError,
-        );
-      }
-    }
 
     if (createdDriverId) {
       const { error: deleteError } = await supabaseAdmin

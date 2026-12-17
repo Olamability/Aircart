@@ -60,14 +60,6 @@ export async function GET(request: NextRequest, context: RouteContext) {
       );
     }
 
-    if (authorization.logisticsRoles.includes("driver")) {
-      return jsonError(
-        request,
-        "Dispatch access is restricted to logistics staff.",
-        403,
-      );
-    }
-
     const { dispatchId } = await context.params;
 
     const uuidPattern =

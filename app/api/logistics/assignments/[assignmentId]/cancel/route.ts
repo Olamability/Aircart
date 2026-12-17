@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { clerkClient } from "@clerk/nextjs/server";
+import { isClerkUserActive } from "@/lib/clerkAccount";
 
 import { authenticateMobileRequest } from "@/lib/mobileAuth";
 import { getCorsHeaders } from "@/lib/cors";
@@ -26,12 +26,7 @@ function jsonError(message: string, status: number, headers: HeadersInit) {
   return NextResponse.json({ error: message }, { status, headers });
 }
 
-async function ensureActiveClerkUser(userId: string): Promise<boolean> {
-  const clerk = await clerkClient();
-  const user = await clerk.users.getUser(userId);
 
-  return !user.banned && !user.locked;
-}
 
 type RouteContext = {
   params: Promise<{
@@ -58,7 +53,7 @@ export async function POST(request: NextRequest, context: RouteContext) {
 
     const userId = authenticatedUser.userId;
 
-    if (!(await ensureActiveClerkUser(userId))) {
+    if (!(await isClerkUserActive(userId))) {
       return jsonError(
         "Your account is not permitted to perform this action.",
         403,
@@ -71,10 +66,7 @@ export async function POST(request: NextRequest, context: RouteContext) {
       permissions.logistics_assignments_manage,
     );
 
-    if (
-      !authorization.allowed ||
-      authorization.logisticsRoles.includes("driver")
-    ) {
+    if (!authorization.allowed) {
       return jsonError(
         "You do not have permission to cancel assignments.",
         403,

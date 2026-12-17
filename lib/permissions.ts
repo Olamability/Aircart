@@ -7,10 +7,16 @@ export const roles = {
 } as const;
 
 export const logisticsRoles = {
-  driver: "driver",
   logistics_support: "logistics_support",
   logistics_dispatcher: "logistics_dispatcher",
   logistics_manager: "logistics_manager",
+} as const;
+
+// Independent operational capabilities decoupled from platform administrative roles.
+export const operationalCapabilities = {
+  vendor: "vendor",
+  driver: "driver",
+  rider: "rider",
 } as const;
 
 export const permissions = {
@@ -157,6 +163,45 @@ export type Role = keyof typeof roles;
 
 export type LogisticsRole = keyof typeof logisticsRoles;
 
+export type OperationalCapability = keyof typeof operationalCapabilities;
+
+export const isOperationalCapability = (
+  value: unknown,
+): value is OperationalCapability => {
+  return (
+    typeof value === "string" &&
+    Object.prototype.hasOwnProperty.call(operationalCapabilities, value)
+  );
+};
+
+// Permissions granted strictly by the vendor operational capability.
+// Never includes platform administration, role delegation, or Logistics dispatch/driver permissions.
+export const vendorCapabilityPermissions = [
+  permissions.products_view,
+  permissions.products_create,
+  permissions.products_update,
+  permissions.orders_view,
+  permissions.brands_view,
+  permissions.brands_create,
+  permissions.inventory_view,
+  permissions.inventory_update,
+  permissions.vendor_profile_view,
+  permissions.vendor_profile_update,
+  permissions.shipping_view,
+  permissions.shipping_manage,
+  permissions.telemetry_view,
+  permissions.ledger_view,
+] as const;
+
+export const capabilityPermissions: Record<
+  OperationalCapability,
+  readonly Permission[]
+> = {
+  vendor: vendorCapabilityPermissions,
+  driver: [],
+  rider: [],
+};
+
 // =============================================================
 // EXISTING PLATFORM ROLE PERMISSIONS
 // =============================================================
@@ -261,19 +306,6 @@ export const rolePermissions = {
 // =============================================================
 
 export const logisticsRolePermissions = {
-  // Drivers only receive operational capabilities.
-  // Actual shipment access must additionally verify assignment,
-  // active driver status and shipment-specific authorization.
-  driver: [
-    permissions.logistics_shipments_view,
-    permissions.logistics_tracking_view,
-    permissions.logistics_location_update,
-    permissions.logistics_delivery_update,
-    permissions.logistics_pod_submit,
-    permissions.logistics_exceptions_view,
-    permissions.logistics_returns_view,
-  ],
-
   // Support personnel can assist with customer delivery issues.
   // They cannot dispatch drivers or change pricing.
   logistics_support: [

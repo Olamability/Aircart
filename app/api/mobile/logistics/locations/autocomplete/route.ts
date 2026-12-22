@@ -15,6 +15,8 @@ import { createLocationToken } from "@/lib/logistics/locationTokens";
 const UUID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{12}$/i;
 
+type LocationType = "pickup" | "destination";
+
 function json(
   request: NextRequest,
   body: Record<string, unknown>,
@@ -57,7 +59,7 @@ export async function POST(request: NextRequest) {
     let body: Record<string, unknown>;
 
     try {
-      const parsed = await request.json();
+      const parsed: unknown = await request.json();
 
       if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
         return json(request, { error: "Invalid request body." }, 400);
@@ -70,16 +72,45 @@ export async function POST(request: NextRequest) {
 
     const zoneId =
       typeof body.zone_id === "string" ? body.zone_id.trim() : "";
-    const locationType = body.location_type;
-    const query = typeof body.query === "string" ? body.query.trim() : "";
 
-    if (
-      !UUID_PATTERN.test(zoneId) ||
-      (locationType !== "pickup" && locationType !== "destination") ||
-      query.length < 3 ||
-      query.length > 200
-    ) {
-      return json(request, { error: "Invalid address search details." }, 400);
+    const locationType: LocationType | null =
+      body.location_type === "pickup" ||
+      body.location_type === "destination"
+        ? body.location_type
+        : null;
+
+    const query =
+      typeof body.query === "string" ? body.query.trim() : "";
+
+    const invalidFields = {
+      zone_id: !UUID_PATTERN.test(zoneId),
+      location_type: locationType === null,
+      query: query.length < 3 || query.length > 200,
+    };
+
+    if (Object.values(invalidFields).some(Boolean)) {
+      console.error("Logistics autocomplete validation failed.", {
+        invalidFields,
+        zoneIdLength: zoneId.length,
+        locationType:
+          typeof body.location_type === "string"
+            ? body.location_type
+            : "invalid_type",
+        queryLength: query.length,
+      });
+
+      return json(
+        request,
+        {
+          error: "Invalid address search details.",
+          invalid_fields: invalidFields,
+        },
+        400,
+      );
+    }
+
+    if (locationType === null) {
+      return json(request, { error: "Invalid location type." }, 400);
     }
 
     failedAt = "rate_limit_rpc";

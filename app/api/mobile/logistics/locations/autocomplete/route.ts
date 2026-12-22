@@ -13,7 +13,7 @@ import {
 import { createLocationToken } from "@/lib/logistics/locationTokens";
 
 const UUID_PATTERN =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{12}$/i;
 
 function json(
   request: NextRequest,
@@ -34,6 +34,8 @@ export async function OPTIONS(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
+  let failedAt = "mobile_authentication";
+
   try {
     const auth = await authenticateMobileRequest(request);
 
@@ -41,12 +43,16 @@ export async function POST(request: NextRequest) {
       return json(request, { error: "Unauthorized." }, 401);
     }
 
+    failedAt = "clerk_user_lookup";
+
     const clerk = await clerkClient();
     const user = await clerk.users.getUser(auth.userId);
 
     if (user.banned || user.locked) {
       return json(request, { error: "Account access is restricted." }, 403);
     }
+
+    failedAt = "request_validation";
 
     let body: Record<string, unknown>;
 
@@ -75,6 +81,8 @@ export async function POST(request: NextRequest) {
     ) {
       return json(request, { error: "Invalid address search details." }, 400);
     }
+
+    failedAt = "rate_limit_rpc";
 
     const { data: rateLimitAllowed, error: rateLimitError } =
       await supabaseAdmin.rpc("consume_logistics_location_rate_limit", {
@@ -106,6 +114,8 @@ export async function POST(request: NextRequest) {
         },
       );
     }
+
+    failedAt = "delivery_zone_lookup";
 
     const { data: zone, error: zoneError } = await supabaseAdmin
       .from("logistics_delivery_zones")
@@ -139,7 +149,11 @@ export async function POST(request: NextRequest) {
       city: zone.city,
     };
 
+    failedAt = "geoapify_address_search";
+
     const results = await searchGeoapifyAddresses(query, logisticsZone);
+
+    failedAt = "location_token_creation";
 
     const locations = results.map((location) => ({
       location_type: locationType,
@@ -171,19 +185,15 @@ export async function POST(request: NextRequest) {
   } catch (error) {
     if (error instanceof GeoapifyError) {
       console.error("Mobile logistics Geoapify request failed.", {
-        name: error.name,
         message: error.message,
         status: error.status,
       });
 
-      return json(
-        request,
-        { error: error.message },
-        error.status,
-      );
+      return json(request, { error: error.message }, error.status);
     }
 
     console.error("Mobile logistics address autocomplete failed.", {
+      failedAt,
       errorName: error instanceof Error ? error.name : "UnknownError",
     });
 

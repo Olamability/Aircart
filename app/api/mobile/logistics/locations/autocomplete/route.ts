@@ -6,6 +6,7 @@ import { authenticateMobileRequest } from "@/lib/mobileAuth";
 import { getCorsHeaders } from "@/lib/cors";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import {
+  GeoapifyError,
   searchGeoapifyAddresses,
   type LogisticsZone,
 } from "@/lib/logistics/geoapify";
@@ -85,6 +86,7 @@ export async function POST(request: NextRequest) {
 
     if (rateLimitError) {
       console.error("Logistics autocomplete rate-limit check failed.");
+
       return json(
         request,
         { error: "Address search is temporarily unavailable." },
@@ -114,6 +116,7 @@ export async function POST(request: NextRequest) {
 
     if (zoneError) {
       console.error("Logistics autocomplete zone lookup failed.");
+
       return json(
         request,
         { error: "Unable to verify the delivery zone." },
@@ -141,9 +144,9 @@ export async function POST(request: NextRequest) {
     const locations = results.map((location) => ({
       location_type: locationType,
       zone_id: zone.id,
-      place_id: location.place_id ?? null,
+      place_id: location.place_id,
       address_line_1: location.address_line_1,
-      address_line_2: location.address_line_2 ?? null,
+      address_line_2: location.address_line_2,
       city: location.city,
       state: location.state,
       country: location.country,
@@ -153,9 +156,9 @@ export async function POST(request: NextRequest) {
         user_id: auth.userId,
         zone_id: zone.id,
         location_type: locationType,
-        place_id: location.place_id ?? null,
+        place_id: location.place_id,
         address_line_1: location.address_line_1,
-        address_line_2: location.address_line_2 ?? null,
+        address_line_2: location.address_line_2,
         city: location.city,
         state: location.state,
         country: location.country,
@@ -166,13 +169,28 @@ export async function POST(request: NextRequest) {
 
     return json(request, { locations });
   } catch (error) {
-    console.error("Mobile logistics address autocomplete failed.");
+    if (error instanceof GeoapifyError) {
+      console.error("Mobile logistics Geoapify request failed.", {
+        name: error.name,
+        message: error.message,
+        status: error.status,
+      });
 
-    const message =
-      error instanceof Error && error.message.includes("configuration")
-        ? "Location services are temporarily unavailable."
-        : "Unable to search addresses right now.";
+      return json(
+        request,
+        { error: error.message },
+        error.status,
+      );
+    }
 
-    return json(request, { error: message }, 500);
+    console.error("Mobile logistics address autocomplete failed.", {
+      errorName: error instanceof Error ? error.name : "UnknownError",
+    });
+
+    return json(
+      request,
+      { error: "Unable to search addresses right now." },
+      500,
+    );
   }
 }

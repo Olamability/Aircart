@@ -187,7 +187,7 @@ function buildShipmentPayload(body: JsonObject): JsonObject {
     });
   }
 
-  if (Array.isArray(body.locations)) {
+    if (Array.isArray(body.locations)) {
     payload.locations = body.locations.map((entry) => {
       if (!isObject(entry)) {
         return entry;
@@ -196,21 +196,9 @@ function buildShipmentPayload(body: JsonObject): JsonObject {
       return {
         ...pickStringFields(entry, [
           "location_type",
-          "zone_id",
-          "address_line_1",
-          "address_line_2",
           "landmark",
-          "city",
-          "state",
           "postal_code",
-          "country",
         ]),
-        ...(numberOrUndefined(entry.latitude) !== undefined
-          ? { latitude: entry.latitude }
-          : {}),
-        ...(numberOrUndefined(entry.longitude) !== undefined
-          ? { longitude: entry.longitude }
-          : {}),
       };
     });
   }
@@ -437,6 +425,38 @@ export async function GET(request: NextRequest) {
       userId,
       permissions.logistics_shipments_view,
     );
+
+    // A quote-specific lookup is strictly limited to the authenticated
+    // customer's own shipment. It never exposes business or staff records.
+    const quoteId = request.nextUrl.searchParams.get("quote_id");
+
+    if (quoteId !== null) {
+      const uuidPattern =
+        /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+      if (!uuidPattern.test(quoteId)) {
+        return NextResponse.json(
+          { error: "A valid quote_id is required." },
+          { status: 400, headers },
+        );
+      }
+
+      const { data: shipment, error } = await supabaseAdmin
+        .from("logistics_shipments")
+        .select("*")
+        .eq("quote_id", quoteId)
+        .eq("customer_clerk_user_id", userId)
+        .maybeSingle();
+
+      if (error) {
+        throw error;
+      }
+
+      return NextResponse.json(
+        { shipment: shipment ?? null },
+        { status: 200, headers },
+      );
+    }
 
     // Only platform-authorized users and Logistics staff may view the
     // unrestricted operational shipment list. Driver/rider capabilities

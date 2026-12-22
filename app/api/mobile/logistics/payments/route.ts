@@ -51,7 +51,6 @@ function isPaymentAttempt(value: unknown): value is PaymentAttempt {
 /**
  * Convert a decimal NGN amount into kobo without floating-point arithmetic.
  */
-
 function nairaToKobo(value: string | number): number {
   const amount = String(value).trim();
   const match = /^(\d+)(?:\.(\d{1,2}))?$/.exec(amount);
@@ -371,7 +370,6 @@ export async function POST(request: NextRequest) {
 
     const normalizedBaseUrl = baseUrl.replace(/\/+$/, "");
 
-    // Both return endpoints will be implemented separately.
     const successUrl =
       `${normalizedBaseUrl}/api/mobile/logistics/payments/return` +
       "?session_id={CHECKOUT_SESSION_ID}";
@@ -608,14 +606,13 @@ export async function POST(request: NextRequest) {
       { status: 201, headers },
     );
   } catch (error) {
+    // Keep detailed diagnostics in server logs only.
     console.error("Spaazr Logistics payment creation failed:", error);
 
+    // Never expose internal database, Stripe, or implementation errors.
     return NextResponse.json(
       {
-        error:
-          error instanceof Error
-            ? error.message
-            : "Unable to start Logistics payment.",
+        error: "Unable to start Logistics payment. Please try again.",
       },
       { status: 500, headers },
     );

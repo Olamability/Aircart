@@ -30,7 +30,8 @@ export async function GET(request: NextRequest) {
 
   try {
     if (platform === "ios" || platform === "android") {
-      const deepLink = new URL("spaazr://logistics/payment/cancelled");
+      const deepLink = new URL("spaazr://logistics/payment/return");
+      deepLink.searchParams.set("outcome", "cancelled");
 
       if (shipmentId && UUID_PATTERN.test(shipmentId)) {
         deepLink.searchParams.set("shipment_id", shipmentId);

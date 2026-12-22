@@ -31,9 +31,11 @@ function getWebResultUrl(
   if (shipmentId && UUID_PATTERN.test(shipmentId)) {
     url.searchParams.set("shipment_id", shipmentId);
   }
+
   if (paymentId && UUID_PATTERN.test(paymentId)) {
     url.searchParams.set("payment_id", paymentId);
   }
+
   return url;
 }
 
@@ -89,8 +91,13 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    // The app independently authenticates and retrieves payment status.
-    const deepLink = new URL("spaazr://logistics/payment/success");
+    // Stripe's Checkout Session status determines the callback hint.
+    // The authenticated mobile payment-status endpoint remains authoritative.
+    const outcome =
+      session.payment_status === "paid" ? "success" : "pending";
+
+    const deepLink = new URL("spaazr://logistics/payment/return");
+    deepLink.searchParams.set("outcome", outcome);
     deepLink.searchParams.set("shipment_id", payment.shipment_id);
     deepLink.searchParams.set("payment_id", payment.id);
 
